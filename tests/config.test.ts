@@ -118,6 +118,20 @@ test("saveConfig normalizes separators and dedupes entries", async () => {
   });
 });
 
+test("saveConfig rejects an unsupported version without writing", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = workspaceFor(dir);
+    const saved = await saveConfig(workspace, {
+      version: 2 as unknown as 1,
+      whitelist: [],
+    });
+    assert.equal(saved.ok, false);
+    if (saved.ok) return;
+    assert.equal(saved.issues[0]!.code, "unsupported_version");
+    assert.equal(fs.existsSync(getConfigPath(workspace)), false);
+  });
+});
+
 test("saveConfig refuses non-absolute entries", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
