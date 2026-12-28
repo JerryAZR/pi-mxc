@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  checkWritablePath,
   createWorkspace,
   defaultWritableRoots,
   effectiveWritableRoots,
@@ -63,4 +64,28 @@ test("findCoveringWritableRoot returns the first covering root", () => {
     "D:\\Shared",
   );
   assert.equal(findCoveringWritableRoot(workspace, roots, "E:\\Other"), undefined);
+});
+
+test("checkWritablePath is the shared allowed/covering-root decision", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  const whitelist = ["D:\\Shared"];
+  assert.deepEqual(checkWritablePath(workspace, whitelist, "C:\\Work\\proj\\src"), {
+    allowed: true,
+    coveredBy: "C:\\Work\\proj",
+  });
+  assert.deepEqual(checkWritablePath(workspace, whitelist, "c:\\temp\\scratch"), {
+    allowed: true,
+    coveredBy: "C:\\Temp",
+  });
+  assert.deepEqual(checkWritablePath(workspace, whitelist, "D:\\Shared\\lib"), {
+    allowed: true,
+    coveredBy: "D:\\Shared",
+  });
+  assert.deepEqual(checkWritablePath(workspace, whitelist, "E:\\Other"), {
+    allowed: false,
+  });
 });

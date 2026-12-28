@@ -58,3 +58,24 @@ export function findCoveringWritableRoot(
 ): string | undefined {
   return roots.find((root) => isPathWithin(root, target, workspace.flavor));
 }
+
+export type WritableAccess =
+  | { allowed: true; coveredBy: string }
+  | { allowed: false };
+
+/**
+ * Single writable-path decision used by both permission edits and tool hooks:
+ * is `target` covered by the defaults or whitelist?
+ */
+export function checkWritablePath(
+  workspace: Workspace,
+  whitelist: readonly string[],
+  target: string,
+): WritableAccess {
+  const coveredBy = findCoveringWritableRoot(
+    workspace,
+    effectiveWritableRoots(workspace, whitelist),
+    target,
+  );
+  return coveredBy === undefined ? { allowed: false } : { allowed: true, coveredBy };
+}

@@ -4,8 +4,8 @@ import { validateDirectoryTarget } from "./directory-validation.ts";
 import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
 import { errorMessage } from "./util.ts";
 import {
+  checkWritablePath,
   defaultWritableRoots,
-  effectiveWritableRoots,
   findCoveringWritableRoot,
   resolveWorkspacePath,
   type Workspace,
@@ -134,7 +134,6 @@ async function addPaths(
   const loaded = await loadConfig(workspace);
   if (!loaded.ok) return configErrorResult("add", loaded.path, loaded.issues);
 
-  const roots = effectiveWritableRoots(workspace, loaded.config.whitelist);
   const outcomes = new Array<AddPathOutcome | undefined>(prepared.length);
   const candidates: Candidate[] = [];
 
@@ -150,9 +149,9 @@ async function addPaths(
     }
 
     const target = input.path;
-    const coveredBy = findCoveringWritableRoot(workspace, roots, target);
-    if (coveredBy !== undefined) {
-      outcomes[index] = { path: target, status: "already_allowed", coveredBy };
+    const access = checkWritablePath(workspace, loaded.config.whitelist, target);
+    if (access.allowed) {
+      outcomes[index] = { path: target, status: "already_allowed", coveredBy: access.coveredBy };
       continue;
     }
 
