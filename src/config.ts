@@ -1,5 +1,4 @@
 import { promises as fs } from "node:fs";
-import path from "node:path";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { parse, stringify } from "smol-toml";
 import {
@@ -93,6 +92,49 @@ function normalizeWhitelist(
   return { whitelist: dedupePaths(whitelist, workspace.flavor), issues };
 }
 
+function validateConfig(
+  workspace: Workspace,
+  raw: Record<string, unknown>,
+  checkUnknownKeys: boolean,
+): { config?: MxcConfig; issues: ConfigIssue[] } {
+  const issues: ConfigIssue[] = [];
+
+  if (checkUnknownKeys) {
+    for (const key of Object.keys(raw)) {
+      if (key !== "version" && key !== "whitelist") {
+        issues.push({ code: "unknown_key", key, message: `Unknown config key "${key}"` });
+      }
+    }
+  }
+
+  if (raw.version !== CONFIG_VERSION) {
+    issues.push({
+      code: "unsupported_version",
+      key: "version",
+      message: `Config "version" must be ${CONFIG_VERSION} (got ${JSON.stringify(raw.version)})`,
+    });
+  }
+
+  let whitelist: string[] = [];
+  const rawWhitelist = raw.whitelist;
+  if (rawWhitelist !== undefined) {
+    if (!Array.isArray(rawWhitelist)) {
+      issues.push({
+        code: "invalid_type",
+        key: "whitelist",
+        message: 'Config "whitelist" must be an array of absolute paths',
+      });
+    } else {
+      const normalized = normalizeWhitelist(workspace, rawWhitelist);
+      whitelist = normalized.whitelist;
+      issues.push(...normalized.issues);
+    }
+  }
+
+  if (issues.length > 0) return { issues };
+  return { config: { version: CONFIG_VERSION, whitelist }, issues };
+}
+
 /** Read and validate `.pi/mxc-config.toml`. Invalid config returns structured issues. */
 export async function loadConfig(workspace: Workspace): Promise<ConfigReadResult> {
   const configPath = getConfigPath(workspace);
@@ -126,44 +168,9 @@ export async function loadConfig(workspace: Workspace): Promise<ConfigReadResult
     return fail([{ code: "not_a_table", message: `Invalid config in ${configPath}: expected a table` }]);
   }
 
-  const issues: ConfigIssue[] = [];
-  for (const key of Object.keys(raw)) {
-    if (key !== "version" && key !== "whitelist") {
-      issues.push({ code: "unknown_key", key, message: `Unknown config key "${key}"` });
-    }
-  }
-
-  if (raw.version !== CONFIG_VERSION) {
-    issues.push({
-      code: "unsupported_version",
-      key: "version",
-      message: `Config "version" must be ${CONFIG_VERSION} (got ${JSON.stringify(raw.version)})`,
-    });
-  }
-
-  let whitelist: string[] = [];
-  const rawWhitelist = raw.whitelist;
-  if (rawWhitelist !== undefined) {
-    if (!Array.isArray(rawWhitelist)) {
-      issues.push({
-        code: "invalid_type",
-        key: "whitelist",
-        message: 'Config "whitelist" must be an array of absolute paths',
-      });
-    } else {
-      const normalized = normalizeWhitelist(workspace, rawWhitelist);
-      whitelist = normalized.whitelist;
-      issues.push(...normalized.issues);
-    }
-  }
-
-  if (issues.length > 0) return fail(issues);
-  return {
-    ok: true,
-    config: { version: CONFIG_VERSION, whitelist },
-    exists: true,
-    path: configPath,
-  };
+  const validation = validateConfig(workspace, raw, true);
+  if (validation.config === undefined) return fail(validation.issues);
+  return { ok: true, config: validation.config, exists: true, path: configPath };
 }
 
 async function writeConfigUnlocked(
@@ -171,27 +178,19 @@ async function writeConfigUnlocked(
   config: MxcConfig,
 ): Promise<ConfigWriteResult> {
   const configPath = getConfigPath(workspace);
-  const issues: ConfigIssue[] = [];
-
-  if (config.version !== CONFIG_VERSION) {
-    issues.push({
-      code: "unsupported_version",
-      key: "version",
-      message: `Config "version" must be ${CONFIG_VERSION} (got ${JSON.stringify(config.version)})`,
-    });
+  const validation = validateConfig(
+    workspace,
+    { version: config.version, whitelist: config.whitelist },
+    false,
+  );
+  if (validation.config === undefined) {
+    return { ok: false, issues: validation.issues, path: configPath };
   }
 
-  const normalized = normalizeWhitelist(workspace, config.whitelist);
-  issues.push(...normalized.issues);
-  if (issues.length > 0) return { ok: false, issues, path: configPath };
-
-  const nextConfig: MxcConfig = {
-    version: CONFIG_VERSION,
-    whitelist: normalized.whitelist,
-  };
+  const nextConfig = validation.config;
 
   try {
-    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    await fs.mkdir(pathForFlavor(workspace.flavor).dirname(configPath), { recursive: true });
     await fs.writeFile(configPath, serializeConfig(nextConfig), "utf8");
   } catch (error) {
     return {

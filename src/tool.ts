@@ -3,6 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
+  EDIT_PERMISSIONS_ACTIONS,
   editPermissions,
   type AddPathOutcome,
   type EditPermissionsAction,
@@ -19,7 +20,7 @@ const editPermissionsSchema = Type.Object({
     description:
       "Directory paths to add to or remove from the writable whitelist. Relative paths resolve against the current working directory.",
   }),
-  action: StringEnum(["add", "remove"] as const, {
+  action: StringEnum(EDIT_PERMISSIONS_ACTIONS, {
     description:
       'Use "add" to request write access to directories (requires user approval) or "remove" to drop whitelist entries (no approval needed).',
   }),

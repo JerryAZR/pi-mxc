@@ -1,17 +1,16 @@
-import { getConfigPath, loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
+import { loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
 import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
 import { validateDirectoryTarget } from "./directory-validation.ts";
 import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
 import { errorMessage } from "./util.ts";
 import {
   checkWritablePath,
-  defaultWritableRoots,
-  findCoveringWritableRoot,
   resolveWorkspacePath,
   type Workspace,
 } from "./workspace.ts";
 
-export type EditPermissionsAction = "add" | "remove";
+export const EDIT_PERMISSIONS_ACTIONS = ["add", "remove"] as const;
+export type EditPermissionsAction = (typeof EDIT_PERMISSIONS_ACTIONS)[number];
 
 export interface AddPathOutcome {
   path: string;
@@ -238,9 +237,7 @@ async function removePaths(
   prepared: readonly PreparedInput[],
 ): Promise<EditPermissionsResult> {
   const { workspace } = params;
-  const configPath = getConfigPath(workspace);
   const outcomes = new Array<RemovePathOutcome | undefined>(prepared.length);
-  const defaultRoots = defaultWritableRoots(workspace);
 
   const updated = await updateConfig(workspace, (current) => {
     const nextWhitelist = [...current.whitelist];
@@ -270,11 +267,11 @@ async function removePaths(
 
       nextWhitelist.splice(matchIndex, 1);
       changed = true;
-      const defaultRoot = findCoveringWritableRoot(workspace, defaultRoots, target);
+      const defaultAccess = checkWritablePath(workspace, [], target);
       outcomes[index] = {
         path: target,
         status: "removed",
-        ...(defaultRoot !== undefined ? { stillWritableByDefault: defaultRoot } : {}),
+        ...(defaultAccess.allowed ? { stillWritableByDefault: defaultAccess.coveredBy } : {}),
       };
     }
 
