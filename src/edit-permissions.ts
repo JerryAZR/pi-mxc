@@ -1,62 +1,63 @@
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { getConfigPath, loadConfig, saveConfig } from "./config.ts";
+import { getConfigPath, loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
+import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
+import { validateDirectoryTarget } from "./directory-validation.ts";
+import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
+import { errorMessage } from "./util.ts";
 import {
-  comparisonKey,
-  dedupePaths,
-  getDefaultWritableRoots,
-  isPathWithin,
-  isSamePath,
-  normalizeAbsolutePath,
-} from "./paths.ts";
+  defaultWritableRoots,
+  effectiveWritableRoots,
+  findCoveringWritableRoot,
+  resolveWorkspacePath,
+  type Workspace,
+} from "./workspace.ts";
 
 export type EditPermissionsAction = "add" | "remove";
 
-export type PathOutcomeStatus =
-  | "added"
-  | "already_allowed"
-  | "removed"
-  | "not_found"
-  | "rejected"
-  | "denied";
-
-export interface PathOutcome {
+export interface AddPathOutcome {
   path: string;
-  status: PathOutcomeStatus;
+  status: "added" | "already_allowed" | "rejected" | "denied";
   reason?: string;
-  note?: string;
+  coveredBy?: string;
 }
 
-export interface EditPermissionsResult {
-  action: EditPermissionsAction;
-  configPath: string;
-  whitelist: string[];
-  outcomes: PathOutcome[];
-  configError?: string;
-}
-
-export interface ApprovalRequest {
-  title: string;
-  message: string;
-  paths: string[];
+export interface RemovePathOutcome {
+  path: string;
+  status: "removed" | "not_found" | "rejected";
   reason?: string;
+  stillWritableByDefault?: string;
 }
 
-export type ApprovalFn = (request: ApprovalRequest) => Promise<boolean>;
+export type EditPermissionsOutcome = AddPathOutcome | RemovePathOutcome;
+
+export type EditPermissionsResult =
+  | {
+      ok: true;
+      action: "add";
+      configPath: string;
+      whitelist: string[];
+      outcomes: AddPathOutcome[];
+    }
+  | {
+      ok: true;
+      action: "remove";
+      configPath: string;
+      whitelist: string[];
+      outcomes: RemovePathOutcome[];
+    }
+  | {
+      ok: false;
+      action: EditPermissionsAction;
+      configPath: string;
+      issues: ConfigIssue[];
+    };
 
 export interface EditPermissionsParams {
-  /** Project root that owns `.pi/mxc-config.toml` and is writable by default. */
-  projectRoot: string;
-  /** Base directory for resolving relative input paths. */
-  cwd: string;
+  workspace: Workspace;
   paths: readonly string[];
   action: EditPermissionsAction;
   reason?: string;
   signal?: AbortSignal;
   confirmApproval?: ApprovalFn;
-  /** Override for tests. Defaults to the OS temp directory. */
-  tmpDir?: string;
 }
 
 interface PreparedInput {
@@ -71,74 +72,7 @@ interface Candidate {
   missing: boolean;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isNotFoundError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-async function findNearestExistingAncestor(target: string): Promise<string | undefined> {
-  let current = path.dirname(target);
-  while (true) {
-    try {
-      const stat = await fs.stat(current);
-      return stat.isDirectory() ? current : `${current} (not a directory)`;
-    } catch (error) {
-      if (!isNotFoundError(error)) return undefined;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
-  }
-}
-
-type TargetValidation =
-  | { ok: true; missing: boolean }
-  | { ok: false; reason: string };
-
-async function validateDirectoryTarget(target: string): Promise<TargetValidation> {
-  try {
-    const stat = await fs.stat(target);
-    if (!stat.isDirectory()) {
-      return { ok: false, reason: "Whitelist entries must be directories" };
-    }
-    return { ok: true, missing: false };
-  } catch (error) {
-    if (!isNotFoundError(error)) {
-      return { ok: false, reason: `Cannot inspect path: ${errorMessage(error)}` };
-    }
-  }
-
-  const parent = path.dirname(target);
-  if (parent === target) {
-    return { ok: false, reason: "Path is not a directory and has no parent directory" };
-  }
-
-  try {
-    const stat = await fs.stat(parent);
-    if (stat.isDirectory()) {
-      return { ok: true, missing: true };
-    }
-    return { ok: false, reason: `Parent is not a directory: ${parent}` };
-  } catch (error) {
-    if (!isNotFoundError(error)) {
-      return { ok: false, reason: `Cannot inspect parent ${parent}: ${errorMessage(error)}` };
-    }
-  }
-
-  const ancestor = await findNearestExistingAncestor(target);
-  return {
-    ok: false,
-    reason: ancestor
-      ? `Parent directory does not exist: ${parent}. Nearest existing ancestor: ${ancestor}`
-      : `Parent directory does not exist: ${parent}`,
-  };
-}
-
-function prepareInputs(paths: readonly string[], cwd: string): PreparedInput[] {
+function prepareInputs(workspace: Workspace, paths: readonly string[]): PreparedInput[] {
   const prepared: PreparedInput[] = [];
   const seen = new Set<string>();
 
@@ -150,13 +84,13 @@ function prepareInputs(paths: readonly string[], cwd: string): PreparedInput[] {
 
     let normalized: string;
     try {
-      normalized = normalizeAbsolutePath(raw, cwd);
+      normalized = resolveWorkspacePath(workspace, raw);
     } catch (error) {
       prepared.push({ raw, error: `Invalid path: ${errorMessage(error)}` });
       continue;
     }
 
-    const key = comparisonKey(normalized);
+    const key = comparisonKey(normalized, workspace.flavor);
     if (seen.has(key)) continue;
     seen.add(key);
     prepared.push({ raw, path: normalized });
@@ -178,38 +112,139 @@ function approvalMessage(candidates: readonly Candidate[], reason?: string): str
   return lines.join("\n");
 }
 
-export async function editPermissions(params: EditPermissionsParams): Promise<EditPermissionsResult> {
-  const projectRoot = normalizeAbsolutePath(params.projectRoot, params.projectRoot);
-  const cwd = normalizeAbsolutePath(params.cwd, params.cwd);
-  const configPath = getConfigPath(projectRoot);
-  const prepared = prepareInputs(params.paths, cwd);
-  const outcomes = new Array<PathOutcome | undefined>(prepared.length);
+function configErrorResult(
+  action: EditPermissionsAction,
+  configPath: string,
+  issues: ConfigIssue[],
+): EditPermissionsResult {
+  return { ok: false, action, configPath, issues };
+}
 
-  const loaded = await loadConfig(projectRoot);
-  if (loaded.errors.length > 0) {
-    const configError = loaded.errors.join("; ");
-    for (let index = 0; index < prepared.length; index += 1) {
-      const input = prepared[index]!;
+function settledOutcomes<T extends EditPermissionsOutcome>(
+  outcomes: readonly (T | undefined)[],
+): T[] {
+  return outcomes.filter((outcome): outcome is T => outcome !== undefined);
+}
+
+async function addPaths(
+  params: EditPermissionsParams,
+  prepared: readonly PreparedInput[],
+): Promise<EditPermissionsResult> {
+  const { workspace } = params;
+  const loaded = await loadConfig(workspace);
+  if (!loaded.ok) return configErrorResult("add", loaded.path, loaded.issues);
+
+  const roots = effectiveWritableRoots(workspace, loaded.config.whitelist);
+  const outcomes = new Array<AddPathOutcome | undefined>(prepared.length);
+  const candidates: Candidate[] = [];
+
+  for (let index = 0; index < prepared.length; index += 1) {
+    const input = prepared[index]!;
+    if (input.error !== undefined || input.path === undefined) {
       outcomes[index] = {
         path: input.path ?? input.raw,
         status: "rejected",
-        reason: `Invalid permission config: ${configError}`,
+        reason: input.error ?? "Invalid path",
       };
+      continue;
     }
+
+    const target = input.path;
+    const coveredBy = findCoveringWritableRoot(workspace, roots, target);
+    if (coveredBy !== undefined) {
+      outcomes[index] = { path: target, status: "already_allowed", coveredBy };
+      continue;
+    }
+
+    const validation = await validateDirectoryTarget(target);
+    if (!validation.ok) {
+      outcomes[index] = { path: target, status: "rejected", reason: validation.reason };
+      continue;
+    }
+
+    candidates.push({ index, path: target, missing: validation.missing });
+  }
+
+  if (candidates.length === 0) {
     return {
-      action: params.action,
-      configPath,
-      whitelist: [],
-      outcomes: outcomes.filter((outcome): outcome is PathOutcome => outcome !== undefined),
-      configError,
+      ok: true,
+      action: "add",
+      configPath: loaded.path,
+      whitelist: loaded.config.whitelist,
+      outcomes: settledOutcomes(outcomes),
     };
   }
 
-  const tmpDir = params.tmpDir ?? os.tmpdir();
-  const defaultRoots = getDefaultWritableRoots(projectRoot, tmpDir);
-  let whitelist = [...loaded.config.whitelist];
+  let approved = false;
+  let denyReason: string;
 
-  if (params.action === "remove") {
+  if (params.signal?.aborted) {
+    denyReason = "Permission request aborted";
+  } else if (params.confirmApproval === undefined) {
+    denyReason = "No UI available to approve adding writable directories";
+  } else {
+    const request: ApprovalRequest = {
+      title: "Allow write access to directories?",
+      message: approvalMessage(candidates, params.reason),
+      paths: candidates.map((candidate) => candidate.path),
+      reason: params.reason,
+    };
+    try {
+      approved = await params.confirmApproval(request);
+      denyReason = "User denied permission";
+    } catch (error) {
+      denyReason = `Approval failed: ${errorMessage(error)}`;
+    }
+  }
+
+  if (!approved) {
+    for (const candidate of candidates) {
+      outcomes[candidate.index] = {
+        path: candidate.path,
+        status: "denied",
+        reason: denyReason,
+      };
+    }
+    return {
+      ok: true,
+      action: "add",
+      configPath: loaded.path,
+      whitelist: loaded.config.whitelist,
+      outcomes: settledOutcomes(outcomes),
+    };
+  }
+
+  const candidatePaths = candidates.map((candidate) => candidate.path);
+  const updated = await updateConfig(workspace, (current) => ({
+    ...current,
+    whitelist: dedupePaths([...current.whitelist, ...candidatePaths], workspace.flavor),
+  }));
+  if (!updated.ok) return configErrorResult("add", updated.path, updated.issues);
+
+  for (const candidate of candidates) {
+    outcomes[candidate.index] = { path: candidate.path, status: "added" };
+  }
+
+  return {
+    ok: true,
+    action: "add",
+    configPath: updated.path,
+    whitelist: updated.config.whitelist,
+    outcomes: settledOutcomes(outcomes),
+  };
+}
+
+async function removePaths(
+  params: EditPermissionsParams,
+  prepared: readonly PreparedInput[],
+): Promise<EditPermissionsResult> {
+  const { workspace } = params;
+  const configPath = getConfigPath(workspace);
+  const outcomes = new Array<RemovePathOutcome | undefined>(prepared.length);
+  const defaultRoots = defaultWritableRoots(workspace);
+
+  const updated = await updateConfig(workspace, (current) => {
+    const nextWhitelist = [...current.whitelist];
     let changed = false;
 
     for (let index = 0; index < prepared.length; index += 1) {
@@ -224,7 +259,7 @@ export async function editPermissions(params: EditPermissionsParams): Promise<Ed
       }
 
       const target = input.path;
-      const matchIndex = whitelist.findIndex((entry) => isSamePath(entry, target));
+      const matchIndex = nextWhitelist.findIndex((entry) => isSamePath(entry, target, workspace.flavor));
       if (matchIndex === -1) {
         outcomes[index] = {
           path: target,
@@ -234,116 +269,33 @@ export async function editPermissions(params: EditPermissionsParams): Promise<Ed
         continue;
       }
 
-      whitelist.splice(matchIndex, 1);
+      nextWhitelist.splice(matchIndex, 1);
       changed = true;
-
-      const defaultRoot = defaultRoots.find((root) => isPathWithin(root, target));
+      const defaultRoot = findCoveringWritableRoot(workspace, defaultRoots, target);
       outcomes[index] = {
         path: target,
         status: "removed",
-        ...(defaultRoot ? { note: `Still writable by default: ${defaultRoot}` } : {}),
+        ...(defaultRoot !== undefined ? { stillWritableByDefault: defaultRoot } : {}),
       };
     }
 
-    if (changed) {
-      const saved = await saveConfig(projectRoot, whitelist);
-      whitelist = saved.whitelist;
-    }
+    return changed ? { ...current, whitelist: nextWhitelist } : null;
+  });
 
-    return {
-      action: "remove",
-      configPath,
-      whitelist,
-      outcomes: outcomes.filter((outcome): outcome is PathOutcome => outcome !== undefined),
-    };
-  }
-
-  const candidates: Candidate[] = [];
-  const existingWritableRoots = [...defaultRoots, ...whitelist];
-
-  for (let index = 0; index < prepared.length; index += 1) {
-    const input = prepared[index]!;
-    if (input.error !== undefined || input.path === undefined) {
-      outcomes[index] = {
-        path: input.path ?? input.raw,
-        status: "rejected",
-        reason: input.error ?? "Invalid path",
-      };
-      continue;
-    }
-
-    const target = input.path;
-    const allowedBy = existingWritableRoots.find((root) => isPathWithin(root, target));
-    if (allowedBy !== undefined) {
-      outcomes[index] = {
-        path: target,
-        status: "already_allowed",
-        note: `Covered by ${allowedBy}`,
-      };
-      continue;
-    }
-
-    const validation = await validateDirectoryTarget(target);
-    if (!validation.ok) {
-      outcomes[index] = {
-        path: target,
-        status: "rejected",
-        reason: validation.reason,
-      };
-      continue;
-    }
-
-    candidates.push({ index, path: target, missing: validation.missing });
-  }
-
-  if (candidates.length > 0) {
-    let approved = false;
-    let denyReason = "No UI available to approve adding writable directories";
-
-    if (params.signal?.aborted) {
-      denyReason = "Permission request aborted";
-    } else if (params.confirmApproval !== undefined) {
-      const title = "Allow write access to directories?";
-      try {
-        approved = await params.confirmApproval({
-          title,
-          message: approvalMessage(candidates, params.reason),
-          paths: candidates.map((candidate) => candidate.path),
-          reason: params.reason,
-        });
-      } catch (error) {
-        denyReason = `Approval failed: ${errorMessage(error)}`;
-      }
-    }
-
-    if (approved) {
-      const updatedWhitelist = dedupePaths([
-        ...whitelist,
-        ...candidates.map((candidate) => candidate.path),
-      ]);
-      const saved = await saveConfig(projectRoot, updatedWhitelist);
-      whitelist = saved.whitelist;
-      for (const candidate of candidates) {
-        outcomes[candidate.index] = {
-          path: candidate.path,
-          status: "added",
-        };
-      }
-    } else {
-      for (const candidate of candidates) {
-        outcomes[candidate.index] = {
-          path: candidate.path,
-          status: "denied",
-          reason: denyReason,
-        };
-      }
-    }
-  }
+  if (!updated.ok) return configErrorResult("remove", updated.path, updated.issues);
 
   return {
-    action: "add",
-    configPath,
-    whitelist,
-    outcomes: outcomes.filter((outcome): outcome is PathOutcome => outcome !== undefined),
+    ok: true,
+    action: "remove",
+    configPath: updated.path,
+    whitelist: updated.config.whitelist,
+    outcomes: settledOutcomes(outcomes),
   };
+}
+
+export async function editPermissions(params: EditPermissionsParams): Promise<EditPermissionsResult> {
+  const prepared = prepareInputs(params.workspace, params.paths);
+  return params.action === "add"
+    ? addPaths(params, prepared)
+    : removePaths(params, prepared);
 }

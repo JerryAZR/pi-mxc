@@ -1,17 +1,15 @@
+import os from "node:os";
 import { StringEnum } from "@earendil-works/pi-ai";
-import {
-  defineTool,
-  withFileMutationQueue,
-  type ExtensionToolContext,
-} from "@earendil-works/pi-coding-agent";
+import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { getConfigPath } from "./config.ts";
 import {
   editPermissions,
+  type AddPathOutcome,
   type EditPermissionsAction,
   type EditPermissionsResult,
-  type PathOutcome,
+  type RemovePathOutcome,
 } from "./edit-permissions.ts";
+import { createWorkspace } from "./workspace.ts";
 
 export const EDIT_PERMISSIONS_TOOL_NAME = "edit_permissions";
 
@@ -32,32 +30,53 @@ const editPermissionsSchema = Type.Object({
   ),
 });
 
-const OUTCOME_LABELS: Record<PathOutcome["status"], string> = {
-  added: "added",
-  already_allowed: "already allowed",
-  removed: "removed",
-  not_found: "not in whitelist",
-  rejected: "rejected",
-  denied: "denied",
-};
+function describeAddOutcome(outcome: AddPathOutcome): string {
+  switch (outcome.status) {
+    case "added":
+      return "added";
+    case "already_allowed":
+      return `already allowed (covered by ${outcome.coveredBy})`;
+    case "rejected":
+      return `rejected (${outcome.reason})`;
+    case "denied":
+      return `denied (${outcome.reason})`;
+  }
+}
+
+function describeRemoveOutcome(outcome: RemovePathOutcome): string {
+  switch (outcome.status) {
+    case "removed":
+      return outcome.stillWritableByDefault !== undefined
+        ? `removed (still writable by default: ${outcome.stillWritableByDefault})`
+        : "removed";
+    case "not_found":
+      return `not in whitelist (${outcome.reason})`;
+    case "rejected":
+      return `rejected (${outcome.reason})`;
+  }
+}
 
 function formatResult(result: EditPermissionsResult): string {
   const lines: string[] = [`edit_permissions (${result.action})`];
 
-  if (result.configError !== undefined) {
-    lines.push(`Config error: ${result.configError}`);
+  if (!result.ok) {
+    lines.push("Config error:");
+    for (const issue of result.issues) {
+      lines.push(`- [${issue.code}] ${issue.message}`);
+    }
+    lines.push(`Config: ${result.configPath}`);
+    return lines.join("\n");
   }
 
   if (result.outcomes.length === 0) {
     lines.push("No paths processed.");
+  } else if (result.action === "add") {
+    for (const outcome of result.outcomes) {
+      lines.push(`- ${outcome.path}: ${describeAddOutcome(outcome)}`);
+    }
   } else {
     for (const outcome of result.outcomes) {
-      const label = OUTCOME_LABELS[outcome.status];
-      const details: string[] = [];
-      if (outcome.reason !== undefined) details.push(outcome.reason);
-      if (outcome.note !== undefined) details.push(outcome.note);
-      const suffix = details.length > 0 ? ` (${details.join("; ")})` : "";
-      lines.push(`- ${outcome.path}: ${label}${suffix}`);
+      lines.push(`- ${outcome.path}: ${describeRemoveOutcome(outcome)}`);
     }
   }
 
@@ -74,7 +93,7 @@ function formatResult(result: EditPermissionsResult): string {
 }
 
 function resultIsError(result: EditPermissionsResult): boolean {
-  if (result.configError !== undefined) return true;
+  if (!result.ok) return true;
   return result.outcomes.some(
     (outcome) => outcome.status === "rejected" || outcome.status === "denied",
   );
@@ -94,29 +113,24 @@ export function createEditPermissionsTool() {
     parameters: editPermissionsSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const projectRoot = ctx.cwd;
-      const configPath = getConfigPath(projectRoot);
-
-      const result = await withFileMutationQueue(configPath, () =>
-        editPermissions({
-          projectRoot,
-          cwd: ctx.cwd,
-          paths: params.paths,
-          action: params.action as EditPermissionsAction,
-          reason: params.reason,
-          signal,
-          confirmApproval: ctx.hasUI
-            ? async (request) => {
-                const choice = await ctx.ui.confirm(
-                  request.title,
-                  request.message,
-                  signal !== undefined ? { signal } : undefined,
-                );
-                return choice === true;
-              }
-            : undefined,
-        }),
-      );
+      const workspace = createWorkspace({ projectRoot: ctx.cwd, tmpDir: os.tmpdir() });
+      const result = await editPermissions({
+        workspace,
+        paths: params.paths,
+        action: params.action as EditPermissionsAction,
+        reason: params.reason,
+        signal,
+        confirmApproval: ctx.hasUI
+          ? async (request) => {
+              const choice = await ctx.ui.confirm(
+                request.title,
+                request.message,
+                signal !== undefined ? { signal } : undefined,
+              );
+              return choice === true;
+            }
+          : undefined,
+      });
 
       return {
         content: [{ type: "text", text: formatResult(result) }],
@@ -126,5 +140,3 @@ export function createEditPermissionsTool() {
     },
   });
 }
-
-export type EditPermissionsToolContext = ExtensionToolContext;

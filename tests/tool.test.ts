@@ -1,25 +1,35 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { getConfigPath, loadConfig, saveConfig } from "../src/config.ts";
+import type { EditPermissionsResult } from "../src/edit-permissions.ts";
 import {
   EDIT_PERMISSIONS_TOOL_NAME,
   createEditPermissionsTool,
 } from "../src/tool.ts";
-import type { EditPermissionsResult } from "../src/edit-permissions.ts";
+import { createWorkspace } from "../src/workspace.ts";
+import { makeTempDir } from "./helpers.ts";
 
 function createTempBase(): string {
-  const base = fs.mkdtempSync(path.join(process.cwd(), ".test-tmp-"));
+  const base = makeTempDir(".test-tmp-", process.cwd());
   fs.mkdirSync(path.join(base, "project"), { recursive: true });
   fs.mkdirSync(path.join(base, "outside"), { recursive: true });
   return base;
 }
 
-function fakeContext(cwd: string, options: {
-  hasUI?: boolean;
-  confirm?: (title: string, message: string) => Promise<boolean>;
-} = {}) {
+function workspaceFor(projectRoot: string) {
+  return createWorkspace({ projectRoot, tmpDir: os.tmpdir() });
+}
+
+function fakeContext(
+  cwd: string,
+  options: {
+    hasUI?: boolean;
+    confirm?: (title: string, message: string) => Promise<boolean>;
+  } = {},
+) {
   const prompts: Array<{ title: string; message: string }> = [];
   const hasUI = options.hasUI ?? true;
   const ctx = {
@@ -42,6 +52,11 @@ async function execute(
   params: { paths: string[]; action: string; reason?: string },
 ) {
   return tool.execute("call-1", params as any, undefined, undefined, ctx);
+}
+
+function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
+  const block = result.content[0];
+  return block?.type === "text" ? (block.text ?? "") : "";
 }
 
 test("tool metadata and schema expose edit_permissions add/remove", () => {
@@ -70,15 +85,16 @@ test("tool add approval persists and returns added outcome", async () => {
     assert.match(prompts[0]!.message, /build output/);
     assert.equal(result.isError, undefined);
     const details = result.details as EditPermissionsResult;
+    assert.equal(details.ok, true);
+    if (!details.ok || details.action !== "add") return;
     assert.equal(details.outcomes[0]!.status, "added");
     assert.deepEqual(details.whitelist, [outside]);
-    assert.match(result.content[0]!.type === "text" ? result.content[0]!.text : "", /added/);
-    assert.match(
-      result.content[0]!.type === "text" ? result.content[0]!.text : "",
-      /Effective whitelist/,
-    );
+    assert.match(textOf(result), /added/);
+    assert.match(textOf(result), /Effective whitelist/);
 
-    const loaded = await loadConfig(projectRoot);
+    const loaded = await loadConfig(workspaceFor(projectRoot));
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) return;
     assert.deepEqual(loaded.config.whitelist, [outside]);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
@@ -97,8 +113,10 @@ test("tool add denial is an error result and leaves config untouched", async () 
 
     assert.equal(result.isError, true);
     const details = result.details as EditPermissionsResult;
+    assert.equal(details.ok, true);
+    if (!details.ok || details.action !== "add") return;
     assert.equal(details.outcomes[0]!.status, "denied");
-    assert.equal(fs.existsSync(getConfigPath(projectRoot)), false);
+    assert.equal(fs.existsSync(getConfigPath(workspaceFor(projectRoot))), false);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -116,6 +134,8 @@ test("tool add without UI is denied without prompting", async () => {
     assert.equal(prompts.length, 0);
     assert.equal(result.isError, true);
     const details = result.details as EditPermissionsResult;
+    assert.equal(details.ok, true);
+    if (!details.ok || details.action !== "add") return;
     assert.equal(details.outcomes[0]!.status, "denied");
     assert.match(details.outcomes[0]!.reason ?? "", /No UI available/);
   } finally {
@@ -128,7 +148,8 @@ test("tool remove needs no approval and updates config", async () => {
   try {
     const projectRoot = path.join(base, "project");
     const outside = path.join(base, "outside");
-    await saveConfig(projectRoot, [outside]);
+    const workspace = workspaceFor(projectRoot);
+    await saveConfig(workspace, { version: 1, whitelist: [outside] });
     const { ctx, prompts } = fakeContext(projectRoot);
     const tool = createEditPermissionsTool();
 
@@ -136,9 +157,11 @@ test("tool remove needs no approval and updates config", async () => {
     assert.equal(prompts.length, 0);
     assert.equal(result.isError, undefined);
     const details = result.details as EditPermissionsResult;
+    assert.equal(details.ok, true);
+    if (!details.ok || details.action !== "remove") return;
     assert.equal(details.outcomes[0]!.status, "removed");
     assert.deepEqual(details.whitelist, []);
-    assert.match(result.content[0]!.type === "text" ? result.content[0]!.text : "", /removed/);
+    assert.match(textOf(result), /removed/);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -149,7 +172,8 @@ test("tool reports invalid config as an error result", async () => {
   try {
     const projectRoot = path.join(base, "project");
     const outside = path.join(base, "outside");
-    const configPath = getConfigPath(projectRoot);
+    const workspace = workspaceFor(projectRoot);
+    const configPath = getConfigPath(workspace);
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
     const { ctx } = fakeContext(projectRoot, { confirm: async () => true });
@@ -158,8 +182,10 @@ test("tool reports invalid config as an error result", async () => {
     const result = await execute(tool, ctx, { paths: [outside], action: "add" });
     assert.equal(result.isError, true);
     const details = result.details as EditPermissionsResult;
-    assert.ok(details.configError);
-    assert.equal(details.outcomes[0]!.status, "rejected");
+    assert.equal(details.ok, false);
+    if (details.ok) return;
+    assert.equal(details.issues[0]!.code, "parse_error");
+    assert.match(textOf(result), /Config error/);
     assert.equal(fs.readFileSync(configPath, "utf8"), "version = 1\nwhitelist = [");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });

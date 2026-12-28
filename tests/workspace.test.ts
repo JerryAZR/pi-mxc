@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createWorkspace,
+  defaultWritableRoots,
+  effectiveWritableRoots,
+  findCoveringWritableRoot,
+  resolveWorkspacePath,
+} from "../src/workspace.ts";
+
+test("createWorkspace normalizes paths and defaults cwd to projectRoot", () => {
+  const workspace = createWorkspace({
+    projectRoot: "D:\\Work\\proj\\",
+    tmpDir: "C:\\Temp\\",
+    flavor: "windows",
+  });
+  assert.deepEqual(workspace, {
+    projectRoot: "D:\\Work\\proj",
+    cwd: "D:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+});
+
+test("createWorkspace can use a distinct cwd", () => {
+  const workspace = createWorkspace({
+    projectRoot: "D:\\Work\\proj",
+    cwd: "D:\\Work\\proj\\sub",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  assert.equal(workspace.cwd, "D:\\Work\\proj\\sub");
+  assert.equal(resolveWorkspacePath(workspace, "..\\shared"), "D:\\Work\\proj\\shared");
+  assert.equal(resolveWorkspacePath(workspace, "D:/Other/"), "D:\\Other");
+});
+
+test("default and effective writable roots dedupe by workspace flavor", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Temp\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  assert.deepEqual(defaultWritableRoots(workspace), ["C:\\Temp\\proj", "C:\\Temp"]);
+  assert.deepEqual(
+    effectiveWritableRoots(workspace, ["c:\\temp\\proj", "D:\\Work"]),
+    ["C:\\Temp\\proj", "C:\\Temp", "D:\\Work"],
+  );
+});
+
+test("findCoveringWritableRoot returns the first covering root", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  const roots = effectiveWritableRoots(workspace, ["D:\\Shared"]);
+  assert.equal(
+    findCoveringWritableRoot(workspace, roots, "C:\\Work\\proj\\src"),
+    "C:\\Work\\proj",
+  );
+  assert.equal(
+    findCoveringWritableRoot(workspace, roots, "D:\\Shared\\lib"),
+    "D:\\Shared",
+  );
+  assert.equal(findCoveringWritableRoot(workspace, roots, "E:\\Other"), undefined);
+});

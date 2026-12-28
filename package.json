@@ -15,8 +15,7 @@
   ],
   "files": [
     "index.ts",
-    "src",
-    "README.md"
+    "src"
   ],
   "engines": {
     "node": ">=22.19.0"

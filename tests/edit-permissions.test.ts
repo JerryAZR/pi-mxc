@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import type { ApprovalRequest } from "../src/approval.ts";
 import { getConfigPath, loadConfig, saveConfig } from "../src/config.ts";
 import {
   editPermissions,
-  type ApprovalRequest,
   type EditPermissionsResult,
 } from "../src/edit-permissions.ts";
+import { createWorkspace, type Workspace } from "../src/workspace.ts";
+import { makeTempDir } from "./helpers.ts";
 
 interface TestEnv {
   base: string;
@@ -16,11 +17,12 @@ interface TestEnv {
   tmpDir: string;
   outside: string;
   other: string;
+  workspace: Workspace;
   cleanup(): void;
 }
 
 function createEnv(): TestEnv {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mxc-perm-"));
+  const base = makeTempDir("pi-mxc-perm-");
   const projectRoot = path.join(base, "project");
   const tmpDir = path.join(base, "tmp");
   const outside = path.join(base, "outside");
@@ -28,12 +30,14 @@ function createEnv(): TestEnv {
   for (const dir of [projectRoot, tmpDir, outside, other]) {
     fs.mkdirSync(dir, { recursive: true });
   }
+  const workspace = createWorkspace({ projectRoot, cwd: projectRoot, tmpDir });
   return {
     base,
     projectRoot,
     tmpDir,
     outside,
     other,
+    workspace,
     cleanup: () => fs.rmSync(base, { recursive: true, force: true }),
   };
 }
@@ -47,31 +51,35 @@ async function withEnv(fn: (env: TestEnv) => Promise<void>): Promise<void> {
   }
 }
 
-function runAdd(env: TestEnv, paths: string[], options: {
-  reason?: string;
-  cwd?: string;
-  confirm?: (request: ApprovalRequest) => Promise<boolean>;
-  signal?: AbortSignal;
-} = {}): Promise<EditPermissionsResult> {
+function runAdd(
+  env: TestEnv,
+  paths: string[],
+  options: {
+    reason?: string;
+    workspace?: Workspace;
+    confirm?: (request: ApprovalRequest) => Promise<boolean>;
+    signal?: AbortSignal;
+  } = {},
+): Promise<EditPermissionsResult> {
   return editPermissions({
-    projectRoot: env.projectRoot,
-    cwd: options.cwd ?? env.projectRoot,
+    workspace: options.workspace ?? env.workspace,
     paths,
     action: "add",
     reason: options.reason,
     signal: options.signal,
     confirmApproval: options.confirm,
-    tmpDir: env.tmpDir,
   });
 }
 
-function runRemove(env: TestEnv, paths: string[], options: { cwd?: string } = {}): Promise<EditPermissionsResult> {
+function runRemove(
+  env: TestEnv,
+  paths: string[],
+  options: { workspace?: Workspace } = {},
+): Promise<EditPermissionsResult> {
   return editPermissions({
-    projectRoot: env.projectRoot,
-    cwd: options.cwd ?? env.projectRoot,
+    workspace: options.workspace ?? env.workspace,
     paths,
     action: "remove",
-    tmpDir: env.tmpDir,
   });
 }
 
@@ -93,14 +101,15 @@ test("add prompts once, persists on approval, and returns effective whitelist", 
     assert.deepEqual(requests[0]!.paths, [env.outside]);
     assert.equal(requests[0]!.reason, "shared build output");
 
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes.length, 1);
-    assert.equal(result.outcomes[0]!.status, "added");
-    assert.equal(result.outcomes[0]!.path, env.outside);
+    assert.deepEqual(result.outcomes[0], { path: env.outside, status: "added" });
     assert.deepEqual(result.whitelist, [env.outside]);
-    assert.equal(result.configError, undefined);
 
-    const loaded = await loadConfig(env.projectRoot);
-    assert.deepEqual(loaded.errors, []);
+    const loaded = await loadConfig(env.workspace);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) return;
     assert.deepEqual(loaded.config.whitelist, [env.outside]);
   });
 });
@@ -108,26 +117,29 @@ test("add prompts once, persists on approval, and returns effective whitelist", 
 test("add denied by user does not write config", async () => {
   await withEnv(async (env) => {
     const result = await runAdd(env, [env.outside], { confirm: async () => false });
-    assert.equal(result.outcomes.length, 1);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "denied");
-    assert.match(result.outcomes[0]!.reason ?? "", /No UI available|denied|Approval/i);
+    assert.match(result.outcomes[0]!.reason ?? "", /User denied permission/);
     assert.deepEqual(result.whitelist, []);
-    assert.equal(fs.existsSync(getConfigPath(env.projectRoot)), false);
+    assert.equal(fs.existsSync(getConfigPath(env.workspace)), false);
   });
 });
 
 test("add without approval UI is denied", async () => {
   await withEnv(async (env) => {
     const result = await runAdd(env, [env.outside]);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "denied");
     assert.match(result.outcomes[0]!.reason ?? "", /No UI available/);
-    assert.equal(fs.existsSync(getConfigPath(env.projectRoot)), false);
+    assert.equal(fs.existsSync(getConfigPath(env.workspace)), false);
   });
 });
 
 test("already writable defaults and whitelist entries are no-ops with no prompt", async () => {
   await withEnv(async (env) => {
-    await saveConfig(env.projectRoot, [env.outside]);
+    await saveConfig(env.workspace, { version: 1, whitelist: [env.outside] });
     const nested = path.join(env.outside, "nested");
     const projectSub = path.join(env.projectRoot, "src");
     const tempSub = path.join(env.tmpDir, "work");
@@ -141,9 +153,12 @@ test("already writable defaults and whitelist entries are no-ops with no prompt"
     });
 
     assert.equal(prompts, 0);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes.length, 4);
     for (const outcome of result.outcomes) {
       assert.equal(outcome.status, "already_allowed");
+      assert.ok(outcome.coveredBy);
     }
     assert.deepEqual(result.whitelist, [env.outside]);
   });
@@ -161,9 +176,11 @@ test("add rejects existing files and non-directory paths without prompting", asy
       },
     });
     assert.equal(prompts, 0);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "rejected");
     assert.match(result.outcomes[0]!.reason ?? "", /must be directories/);
-    assert.equal(fs.existsSync(getConfigPath(env.projectRoot)), false);
+    assert.equal(fs.existsSync(getConfigPath(env.workspace)), false);
   });
 });
 
@@ -180,6 +197,8 @@ test("add allows a nonexistent directory when its immediate parent exists", asyn
 
     assert.equal(requests.length, 1);
     assert.match(requests[0]!.message, /does not exist yet/);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "added");
     assert.deepEqual(result.whitelist, [missing]);
   });
@@ -197,9 +216,14 @@ test("add rejects a nonexistent directory when ancestor directories are missing"
     });
 
     assert.equal(prompts, 0);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "rejected");
     assert.match(result.outcomes[0]!.reason ?? "", /Parent directory does not exist/);
-    assert.match(result.outcomes[0]!.reason ?? "", new RegExp(env.outside.replace(/\\/g, "\\\\")));
+    assert.match(
+      result.outcomes[0]!.reason ?? "",
+      new RegExp(env.outside.replace(/\\/g, "\\\\")),
+    );
     assert.deepEqual(result.whitelist, []);
   });
 });
@@ -220,6 +244,8 @@ test("mixed add preserves input order and only prompts for candidates", async ()
 
     assert.equal(requests.length, 1);
     assert.deepEqual(requests[0]!.paths, [env.outside]);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.deepEqual(
       result.outcomes.map((outcome) => outcome.status),
       ["already_allowed", "added", "rejected"],
@@ -230,7 +256,11 @@ test("mixed add preserves input order and only prompts for candidates", async ()
 
 test("duplicate input paths produce one outcome", async () => {
   await withEnv(async (env) => {
-    const result = await runAdd(env, [env.outside, env.outside], { confirm: async () => true });
+    const result = await runAdd(env, [env.outside, env.outside], {
+      confirm: async () => true,
+    });
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes.length, 1);
     assert.equal(result.outcomes[0]!.status, "added");
   });
@@ -243,9 +273,14 @@ test("relative input paths resolve against cwd and are stored absolute", async (
     const shared = path.join(env.base, "shared");
     fs.mkdirSync(shared, { recursive: true });
     const requests: ApprovalRequest[] = [];
+    const workspace = createWorkspace({
+      projectRoot: env.projectRoot,
+      cwd,
+      tmpDir: env.tmpDir,
+    });
 
     const result = await runAdd(env, [path.join("..", "..", "..", "shared")], {
-      cwd,
+      workspace,
       confirm: async (request) => {
         requests.push(request);
         return true;
@@ -254,10 +289,14 @@ test("relative input paths resolve against cwd and are stored absolute", async (
 
     assert.equal(requests.length, 1);
     assert.deepEqual(requests[0]!.paths, [shared]);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.path, shared);
     assert.equal(result.outcomes[0]!.status, "added");
 
-    const loaded = await loadConfig(env.projectRoot);
+    const loaded = await loadConfig(workspace);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) return;
     assert.deepEqual(loaded.config.whitelist, [shared]);
     assert.ok(path.isAbsolute(loaded.config.whitelist[0]!));
   });
@@ -276,6 +315,8 @@ test("aborted add is denied without prompting", async () => {
       },
     });
     assert.equal(prompts, 0);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "denied");
     assert.match(result.outcomes[0]!.reason ?? "", /aborted/i);
     assert.deepEqual(result.whitelist, []);
@@ -284,13 +325,17 @@ test("aborted add is denied without prompting", async () => {
 
 test("remove deletes entries without approval and preserves other entries", async () => {
   await withEnv(async (env) => {
-    await saveConfig(env.projectRoot, [env.outside, env.other]);
+    await saveConfig(env.workspace, { version: 1, whitelist: [env.outside, env.other] });
     const result = await runRemove(env, [env.outside]);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "remove") return;
     assert.equal(result.outcomes.length, 1);
     assert.equal(result.outcomes[0]!.status, "removed");
     assert.deepEqual(result.whitelist, [env.other]);
 
-    const loaded = await loadConfig(env.projectRoot);
+    const loaded = await loadConfig(env.workspace);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) return;
     assert.deepEqual(loaded.config.whitelist, [env.other]);
   });
 });
@@ -299,40 +344,47 @@ test("removing a path covered by defaults reports that it stays writable", async
   await withEnv(async (env) => {
     const projectSub = path.join(env.projectRoot, "src");
     fs.mkdirSync(projectSub, { recursive: true });
-    await saveConfig(env.projectRoot, [projectSub]);
+    await saveConfig(env.workspace, { version: 1, whitelist: [projectSub] });
     const result = await runRemove(env, [projectSub]);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "remove") return;
     assert.equal(result.outcomes[0]!.status, "removed");
-    assert.match(result.outcomes[0]!.note ?? "", /Still writable by default/);
+    assert.equal(result.outcomes[0]!.stillWritableByDefault, env.projectRoot);
     assert.deepEqual(result.whitelist, []);
   });
 });
 
 test("removing an absent entry reports not_found without writing", async () => {
   await withEnv(async (env) => {
-    await saveConfig(env.projectRoot, [env.other]);
+    await saveConfig(env.workspace, { version: 1, whitelist: [env.other] });
     const result = await runRemove(env, [env.outside]);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "remove") return;
     assert.equal(result.outcomes[0]!.status, "not_found");
     assert.deepEqual(result.whitelist, [env.other]);
-    const loaded = await loadConfig(env.projectRoot);
+    const loaded = await loadConfig(env.workspace);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) return;
     assert.deepEqual(loaded.config.whitelist, [env.other]);
   });
 });
 
 test("invalid config blocks add and remove without overwriting the file", async () => {
   await withEnv(async (env) => {
-    const configPath = getConfigPath(env.projectRoot);
+    const configPath = getConfigPath(env.workspace);
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
 
     const addResult = await runAdd(env, [env.outside], { confirm: async () => true });
-    assert.equal(addResult.outcomes[0]!.status, "rejected");
-    assert.ok(addResult.configError);
-    assert.match(addResult.outcomes[0]!.reason ?? "", /Invalid permission config/);
+    assert.equal(addResult.ok, false);
+    if (addResult.ok) return;
+    assert.equal(addResult.issues[0]!.code, "parse_error");
     assert.equal(fs.readFileSync(configPath, "utf8"), "version = 1\nwhitelist = [");
 
     const removeResult = await runRemove(env, [env.outside]);
-    assert.equal(removeResult.outcomes[0]!.status, "rejected");
-    assert.ok(removeResult.configError);
+    assert.equal(removeResult.ok, false);
+    if (removeResult.ok) return;
+    assert.equal(removeResult.issues[0]!.code, "parse_error");
     assert.equal(fs.readFileSync(configPath, "utf8"), "version = 1\nwhitelist = [");
   });
 });
@@ -340,8 +392,10 @@ test("invalid config blocks add and remove without overwriting the file", async 
 test("empty path list is a no-op", async () => {
   await withEnv(async (env) => {
     const result = await runAdd(env, [], { confirm: async () => true });
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
     assert.deepEqual(result.outcomes, []);
     assert.deepEqual(result.whitelist, []);
-    assert.equal(fs.existsSync(getConfigPath(env.projectRoot)), false);
+    assert.equal(fs.existsSync(getConfigPath(env.workspace)), false);
   });
 });

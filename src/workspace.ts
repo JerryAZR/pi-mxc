@@ -1,0 +1,60 @@
+import os from "node:os";
+import {
+  currentPathFlavor,
+  dedupePaths,
+  isPathWithin,
+  normalizeAbsolutePath,
+  type PathFlavor,
+} from "./paths.ts";
+
+/** Normalized session workspace and the hardcoded default writable roots. */
+export interface Workspace {
+  readonly projectRoot: string;
+  readonly cwd: string;
+  readonly tmpDir: string;
+  readonly flavor: PathFlavor;
+}
+
+export interface WorkspaceInit {
+  projectRoot: string;
+  cwd?: string;
+  tmpDir?: string;
+  flavor?: PathFlavor;
+}
+
+export function createWorkspace(init: WorkspaceInit): Workspace {
+  const flavor = init.flavor ?? currentPathFlavor();
+  const projectRoot = normalizeAbsolutePath(init.projectRoot, init.projectRoot, flavor);
+  const cwdSource = init.cwd ?? projectRoot;
+  const cwd = normalizeAbsolutePath(cwdSource, cwdSource, flavor);
+  const tmpSource = init.tmpDir ?? os.tmpdir();
+  const tmpDir = normalizeAbsolutePath(tmpSource, tmpSource, flavor);
+  return { projectRoot, cwd, tmpDir, flavor };
+}
+
+/** Resolve a tool-provided path against the workspace cwd. */
+export function resolveWorkspacePath(workspace: Workspace, input: string): string {
+  return normalizeAbsolutePath(input, workspace.cwd, workspace.flavor);
+}
+
+/** Hardcoded writable roots: the project root and the OS temp directory. */
+export function defaultWritableRoots(workspace: Workspace): string[] {
+  return dedupePaths([workspace.projectRoot, workspace.tmpDir], workspace.flavor);
+}
+
+/** All writable roots currently in effect: defaults plus whitelist entries. */
+export function effectiveWritableRoots(
+  workspace: Workspace,
+  whitelist: readonly string[],
+): string[] {
+  return dedupePaths([...defaultWritableRoots(workspace), ...whitelist], workspace.flavor);
+}
+
+/** Return the first writable root that covers `target`, if any. */
+export function findCoveringWritableRoot(
+  workspace: Workspace,
+  roots: readonly string[],
+  target: string,
+): string | undefined {
+  return roots.find((root) => isPathWithin(root, target, workspace.flavor));
+}
