@@ -184,8 +184,6 @@ async function addPaths(
     const request: ApprovalRequest = {
       title: "Allow write access to directories?",
       message: approvalMessage(candidates, params.reason),
-      paths: candidates.map((candidate) => candidate.path),
-      reason: params.reason,
     };
     try {
       approved = await params.confirmApproval(request);

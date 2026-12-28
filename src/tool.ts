@@ -2,6 +2,7 @@ import os from "node:os";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { createApprovalFn } from "./approval.ts";
 import {
   EDIT_PERMISSIONS_ACTIONS,
   editPermissions,
@@ -121,16 +122,7 @@ export function createEditPermissionsTool() {
         action: params.action as EditPermissionsAction,
         reason: params.reason,
         signal,
-        confirmApproval: ctx.hasUI
-          ? async (request) => {
-              const choice = await ctx.ui.confirm(
-                request.title,
-                request.message,
-                signal !== undefined ? { signal } : undefined,
-              );
-              return choice === true;
-            }
-          : undefined,
+        confirmApproval: createApprovalFn(ctx, signal),
       });
 
       return {

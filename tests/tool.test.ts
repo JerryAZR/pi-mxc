@@ -23,27 +23,32 @@ function workspaceFor(projectRoot: string) {
   return createWorkspace({ projectRoot, tmpDir: os.tmpdir() });
 }
 
+type Choice = "allow" | "deny" | "cancel";
+
 function fakeContext(
   cwd: string,
   options: {
     hasUI?: boolean;
-    confirm?: (title: string, message: string) => Promise<boolean>;
+    mode?: "tui" | "rpc" | "print" | "json";
+    choice?: Choice;
   } = {},
 ) {
-  const prompts: Array<{ title: string; message: string }> = [];
-  const hasUI = options.hasUI ?? true;
+  let customCalls = 0;
   const ctx = {
     cwd,
-    hasUI,
+    hasUI: options.hasUI ?? true,
+    mode: options.mode ?? "tui",
     ui: {
-      async confirm(title: string, message: string) {
-        prompts.push({ title, message });
-        if (!options.confirm) throw new Error("unexpected confirm");
-        return options.confirm(title, message);
+      async custom() {
+        customCalls += 1;
+        const choice = options.choice ?? "allow";
+        if (choice === "allow") return { kind: "choice", value: "allow", index: 0 };
+        if (choice === "deny") return { kind: "choice", value: "deny", index: 1 };
+        return { kind: "cancel" };
       },
     },
   };
-  return { ctx: ctx as any, prompts };
+  return { ctx: ctx as any, prompts: () => customCalls };
 }
 
 async function execute(
@@ -72,7 +77,7 @@ test("tool add approval persists and returns added outcome", async () => {
   try {
     const projectRoot = path.join(base, "project");
     const outside = path.join(base, "outside");
-    const { ctx, prompts } = fakeContext(projectRoot, { confirm: async () => true });
+    const { ctx, prompts } = fakeContext(projectRoot, { choice: "allow" });
     const tool = createEditPermissionsTool();
 
     const result = await execute(tool, ctx, {
@@ -81,8 +86,7 @@ test("tool add approval persists and returns added outcome", async () => {
       reason: "build output",
     });
 
-    assert.equal(prompts.length, 1);
-    assert.match(prompts[0]!.message, /build output/);
+    assert.equal(prompts(), 1);
     assert.equal(result.isError, undefined);
     const details = result.details as EditPermissionsResult;
     assert.equal(details.ok, true);
@@ -106,7 +110,7 @@ test("tool add denial is an error result and leaves config untouched", async () 
   try {
     const projectRoot = path.join(base, "project");
     const outside = path.join(base, "outside");
-    const { ctx } = fakeContext(projectRoot, { confirm: async () => false });
+    const { ctx } = fakeContext(projectRoot, { choice: "deny" });
     const tool = createEditPermissionsTool();
 
     const result = await execute(tool, ctx, { paths: [outside], action: "add" });
@@ -131,13 +135,33 @@ test("tool add without UI is denied without prompting", async () => {
     const tool = createEditPermissionsTool();
 
     const result = await execute(tool, ctx, { paths: [outside], action: "add" });
-    assert.equal(prompts.length, 0);
+    assert.equal(prompts(), 0);
     assert.equal(result.isError, true);
     const details = result.details as EditPermissionsResult;
     assert.equal(details.ok, true);
     if (!details.ok || details.action !== "add") return;
     assert.equal(details.outcomes[0]!.status, "denied");
     assert.match(details.outcomes[0]!.reason ?? "", /No UI available/);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("tool add in RPC mode is denied without prompting", async () => {
+  const base = createTempBase();
+  try {
+    const projectRoot = path.join(base, "project");
+    const outside = path.join(base, "outside");
+    const { ctx, prompts } = fakeContext(projectRoot, { mode: "rpc" });
+    const tool = createEditPermissionsTool();
+
+    const result = await execute(tool, ctx, { paths: [outside], action: "add" });
+    assert.equal(prompts(), 0);
+    assert.equal(result.isError, true);
+    const details = result.details as EditPermissionsResult;
+    assert.equal(details.ok, true);
+    if (!details.ok || details.action !== "add") return;
+    assert.equal(details.outcomes[0]!.status, "denied");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -154,7 +178,7 @@ test("tool remove needs no approval and updates config", async () => {
     const tool = createEditPermissionsTool();
 
     const result = await execute(tool, ctx, { paths: [outside], action: "remove" });
-    assert.equal(prompts.length, 0);
+    assert.equal(prompts(), 0);
     assert.equal(result.isError, undefined);
     const details = result.details as EditPermissionsResult;
     assert.equal(details.ok, true);
@@ -176,7 +200,7 @@ test("tool reports invalid config as an error result", async () => {
     const configPath = getConfigPath(workspace);
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
-    const { ctx } = fakeContext(projectRoot, { confirm: async () => true });
+    const { ctx } = fakeContext(projectRoot, { choice: "allow" });
     const tool = createEditPermissionsTool();
 
     const result = await execute(tool, ctx, { paths: [outside], action: "add" });

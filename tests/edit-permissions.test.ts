@@ -98,8 +98,6 @@ test("add prompts once, persists on approval, and returns effective whitelist", 
     assert.match(requests[0]!.title, /Allow write access/);
     assert.match(requests[0]!.message, new RegExp(env.outside.replace(/\\/g, "\\\\")));
     assert.match(requests[0]!.message, /shared build output/);
-    assert.deepEqual(requests[0]!.paths, [env.outside]);
-    assert.equal(requests[0]!.reason, "shared build output");
 
     assert.equal(result.ok, true);
     if (!result.ok || result.action !== "add") return;
@@ -243,7 +241,7 @@ test("mixed add preserves input order and only prompts for candidates", async ()
     });
 
     assert.equal(requests.length, 1);
-    assert.deepEqual(requests[0]!.paths, [env.outside]);
+    assert.match(requests[0]!.message, new RegExp(env.outside.replace(/\\/g, "\\\\")));
     assert.equal(result.ok, true);
     if (!result.ok || result.action !== "add") return;
     assert.deepEqual(
@@ -288,7 +286,7 @@ test("relative input paths resolve against cwd and are stored absolute", async (
     });
 
     assert.equal(requests.length, 1);
-    assert.deepEqual(requests[0]!.paths, [shared]);
+    assert.match(requests[0]!.message, new RegExp(shared.replace(/\\/g, "\\\\")));
     assert.equal(result.ok, true);
     if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.path, shared);
