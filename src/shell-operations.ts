@@ -14,7 +14,7 @@ import { createResolvedWorkspace } from "./workspace.ts";
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000;
 
-// Keep the PowerShell command envelope in sync with pi's built-in PowerShell
+// Our PowerShell command envelope, initially borrowed from pi's built-in
 // backend: force UTF-8 output and compensate for Windows PowerShell 5.1's
 // native-stderr exit-code quirk while keeping its -Command success rules.
 const UTF8_OUTPUT_PREFIX =
