@@ -9,6 +9,7 @@ import {
   type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
 import type { ContainerRequest } from "@microsoft/mxc-sdk/v1";
+import { createAccessPolicy } from "./access-policy.ts";
 import { ensureConfigDirectory, loadConfig } from "./config.ts";
 import { compilePolicy, cleanEnvironment } from "./policy.ts";
 import { errorMessage } from "./util.ts";
@@ -201,10 +202,10 @@ export function createMxcPowerShellOperations(
 
       const loaded = await loadConfig(workspace);
       const whitelist = loaded.ok ? loaded.config.whitelist : [];
+      const policy = createAccessPolicy(workspace, whitelist);
 
       const request = compilePolicy({
-        workspace,
-        whitelist,
+        policy,
         command: fullCommand,
         environment: commandEnvironment,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),

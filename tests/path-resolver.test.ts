@@ -10,7 +10,8 @@ import {
   resolveRealPath,
 } from "../src/path-resolver.ts";
 import { currentPathFlavor } from "../src/paths.ts";
-import { checkWritablePath, createWorkspace } from "../src/workspace.ts";
+import { createAccessPolicy } from "../src/access-policy.ts";
+import { createWorkspace } from "../src/workspace.ts";
 import { makeTempDir } from "./helpers.ts";
 
 const windowsOnly = process.platform === "win32";
@@ -162,7 +163,7 @@ test("resolveAgentPath canonicalizes symlinks after normalizing the input", asyn
   }
 });
 
-test("resolved real paths are consistent with checkWritablePath", async () => {
+test("resolved real paths are consistent with access policy queries", async () => {
   const base = fs.realpathSync(makeTempDir("pi-mxc-resolver-"));
   try {
     const project = path.join(base, "project");
@@ -179,9 +180,10 @@ test("resolved real paths are consistent with checkWritablePath", async () => {
       tmpDir: tmp,
       flavor: currentPathFlavor(),
     });
+    const policy = createAccessPolicy(workspace, []);
 
     const insideTarget = await resolveAgentPath("new.txt", project);
-    assert.deepEqual(checkWritablePath(workspace, [], insideTarget), {
+    assert.deepEqual(policy.checkWritable(insideTarget), {
       allowed: true,
       coveredBy: project,
     });
@@ -190,13 +192,16 @@ test("resolved real paths are consistent with checkWritablePath", async () => {
       flavor: currentPathFlavor(),
       tmpDir: tmp,
     });
-    assert.deepEqual(checkWritablePath(workspace, [], tempTarget), {
+    assert.deepEqual(policy.checkWritable(tempTarget), {
       allowed: true,
       coveredBy: tmp,
     });
 
     const escapedTarget = await resolveAgentPath(path.join(escape, "new.txt"), project);
-    assert.deepEqual(checkWritablePath(workspace, [], escapedTarget), { allowed: false });
+    assert.deepEqual(policy.checkWritable(escapedTarget), {
+      allowed: false,
+      reason: "outside_writable_roots",
+    });
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

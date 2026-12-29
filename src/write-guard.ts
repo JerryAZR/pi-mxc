@@ -6,10 +6,11 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { isConfigPath, loadConfig } from "./config.ts";
+import { createAccessPolicy } from "./access-policy.ts";
+import { loadConfig } from "./config.ts";
 import { isWindowsTempShellPath, resolveAgentPath } from "./path-resolver.ts";
 import { errorMessage } from "./util.ts";
-import { checkWritablePath, createResolvedWorkspace } from "./workspace.ts";
+import { createResolvedWorkspace } from "./workspace.ts";
 
 export async function guardWriteOrEditToolCall(
   event: ToolCallEvent,
@@ -40,10 +41,12 @@ export async function guardWriteOrEditToolCall(
 
   const loaded = await loadConfig(workspace);
   const whitelist = loaded.ok ? loaded.config.whitelist : [];
-  if (!checkWritablePath(workspace, whitelist, target).allowed) {
-    const reason = isConfigPath(workspace, target)
-      ? "The pi-mxc config file is managed; use edit_permissions to change permissions."
-      : `Write access to ${target} is not allowed; use edit_permissions to request access.`;
+  const access = createAccessPolicy(workspace, whitelist).checkWritable(target);
+  if (!access.allowed) {
+    const reason =
+      access.reason === "protected_config"
+        ? "The pi-mxc config file is managed; use edit_permissions to change permissions."
+        : `Write access to ${target} is not allowed; use edit_permissions to request access.`;
     return { block: true, reason };
   }
 

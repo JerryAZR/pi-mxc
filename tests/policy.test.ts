@@ -2,17 +2,14 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { createAccessPolicy } from "../src/access-policy.ts";
 import { getConfigPath } from "../src/config.ts";
 import { isSamePath } from "../src/paths.ts";
-import {
-  buildFilesystemPolicy,
-  cleanEnvironment,
-  compilePolicy,
-} from "../src/policy.ts";
+import { cleanEnvironment, compilePolicy } from "../src/policy.ts";
 import { createResolvedWorkspace, createWorkspace } from "../src/workspace.ts";
 import { withTempDir } from "./helpers.ts";
 
-test("compilePolicy maps workspace, whitelist, network, UI, env, and timeout", async () => {
+test("compilePolicy maps policy, network, UI, env, and timeout", async () => {
   await withTempDir(async (base) => {
     const project = path.join(base, "project");
     const temp = path.join(base, "temp");
@@ -29,9 +26,9 @@ test("compilePolicy maps workspace, whitelist, network, UI, env, and timeout", a
       tmpDir: temp,
     });
     const configPath = getConfigPath(workspace);
+    const policy = createAccessPolicy(workspace, [allowedFile, allowedDir, configPath]);
     const request = compilePolicy({
-      workspace,
-      whitelist: [allowedFile, allowedDir, configPath],
+      policy,
       command: "Write-Output hi",
       environment: { KEEP: "value", DROP: undefined },
       timeoutMs: 1500,
@@ -50,6 +47,7 @@ test("compilePolicy maps workspace, whitelist, network, UI, env, and timeout", a
       clipboard: "none",
       allowInputInjection: false,
     });
+    assert.deepEqual(request.filesystem, policy.toMxcFilesystemPolicy());
 
     const readwrite = request.filesystem?.readwritePaths ?? [];
     assert.ok(
@@ -76,9 +74,9 @@ test("compilePolicy omits environment and timeout when not provided", () => {
     tmpDir: "/tmp",
     flavor: "posix",
   });
+  const policy = createAccessPolicy(workspace, ["/allowed"]);
   const request = compilePolicy({
-    workspace,
-    whitelist: ["/allowed"],
+    policy,
     command: "ls",
   });
 
@@ -91,17 +89,18 @@ test("compilePolicy omits environment and timeout when not provided", () => {
   });
 });
 
-test("buildFilesystemPolicy uses custom cwd-independent writable roots", () => {
+test("access policy export uses workspace roots independent of cwd", () => {
   const workspace = createWorkspace({
     projectRoot: "/project",
     cwd: "/project/sub",
     tmpDir: "/tmp",
     flavor: "posix",
   });
-  const policy = buildFilesystemPolicy(workspace, ["/project/.pi/mxc-config.toml"]);
+  const policy = createAccessPolicy(workspace, ["/project/.pi/mxc-config.toml"]);
+  const exported = policy.toMxcFilesystemPolicy();
 
-  assert.deepEqual(policy.readwritePaths, ["/project", "/tmp"]);
-  assert.ok(policy.readonlyPaths?.includes("/project/.pi/mxc-config.toml"));
+  assert.deepEqual(exported.readwritePaths, ["/project", "/tmp"]);
+  assert.ok(exported.readonlyPaths?.includes("/project/.pi/mxc-config.toml"));
 });
 
 test("cleanEnvironment filters non-string values", () => {

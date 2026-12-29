@@ -1,10 +1,7 @@
 import os from "node:os";
-import { isConfigPath } from "./config.ts";
 import { resolveRealPath } from "./path-resolver.ts";
 import {
   currentPathFlavor,
-  dedupePaths,
-  isPathWithin,
   normalizeAbsolutePath,
   type PathFlavor,
 } from "./paths.ts";
@@ -53,46 +50,4 @@ export async function createResolvedWorkspace(init: WorkspaceInit): Promise<Work
   return createWorkspace({ projectRoot, cwd: base.cwd, tmpDir, flavor: base.flavor });
 }
 
-/** Hardcoded writable roots: the project root and the OS temp directory. */
-export function defaultWritableRoots(workspace: Workspace): string[] {
-  return dedupePaths([workspace.projectRoot, workspace.tmpDir], workspace.flavor);
-}
 
-/** All writable roots currently in effect: defaults plus whitelist entries. */
-export function effectiveWritableRoots(
-  workspace: Workspace,
-  whitelist: readonly string[],
-): string[] {
-  return dedupePaths([...defaultWritableRoots(workspace), ...whitelist], workspace.flavor);
-}
-
-/** Return the first writable root that covers `target`, if any. */
-export function findCoveringWritableRoot(
-  workspace: Workspace,
-  roots: readonly string[],
-  target: string,
-): string | undefined {
-  return roots.find((root) => isPathWithin(root, target, workspace.flavor));
-}
-
-export type WritableAccess =
-  | { allowed: true; coveredBy: string }
-  | { allowed: false };
-
-/**
- * Single writable-path decision used by both permission edits and tool hooks:
- * is `target` covered by the defaults or whitelist?
- */
-export function checkWritablePath(
-  workspace: Workspace,
-  whitelist: readonly string[],
-  target: string,
-): WritableAccess {
-  if (isConfigPath(workspace, target)) return { allowed: false };
-  const coveredBy = findCoveringWritableRoot(
-    workspace,
-    effectiveWritableRoots(workspace, whitelist),
-    target,
-  );
-  return coveredBy === undefined ? { allowed: false } : { allowed: true, coveredBy };
-}

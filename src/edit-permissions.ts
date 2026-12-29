@@ -1,10 +1,11 @@
-import { isConfigPath, loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
+import { createAccessPolicy } from "./access-policy.ts";
+import { loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
 import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
 import { resolveAgentPath } from "./path-resolver.ts";
 import { validateWritableTarget } from "./path-validation.ts";
 import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
 import { errorMessage } from "./util.ts";
-import { checkWritablePath, type Workspace } from "./workspace.ts";
+import type { Workspace } from "./workspace.ts";
 
 export const EDIT_PERMISSIONS_ACTIONS = ["add", "remove"] as const;
 export type EditPermissionsAction = (typeof EDIT_PERMISSIONS_ACTIONS)[number];
@@ -139,6 +140,7 @@ async function addPaths(
 
   const outcomes = new Array<AddPathOutcome | undefined>(prepared.length);
   const candidates: Candidate[] = [];
+  const policy = createAccessPolicy(workspace, loaded.config.whitelist);
 
   for (let index = 0; index < prepared.length; index += 1) {
     const input = prepared[index]!;
@@ -152,18 +154,17 @@ async function addPaths(
     }
 
     const target = input.path;
-    if (isConfigPath(workspace, target)) {
+    const access = policy.checkWritable(target);
+    if (access.allowed) {
+      outcomes[index] = { path: target, status: "already_allowed", coveredBy: access.coveredBy };
+      continue;
+    }
+    if (access.reason === "protected_config") {
       outcomes[index] = {
         path: target,
         status: "rejected",
         reason: "The pi-mxc config file is managed by the edit_permissions tool",
       };
-      continue;
-    }
-
-    const access = checkWritablePath(workspace, loaded.config.whitelist, target);
-    if (access.allowed) {
-      outcomes[index] = { path: target, status: "already_allowed", coveredBy: access.coveredBy };
       continue;
     }
 
@@ -254,6 +255,7 @@ async function removePaths(
 ): Promise<EditPermissionsResult> {
   const { workspace } = params;
   const outcomes = new Array<RemovePathOutcome | undefined>(prepared.length);
+  const defaultPolicy = createAccessPolicy(workspace, []);
 
   const updated = await updateConfig(workspace, (current) => {
     const nextWhitelist = [...current.whitelist];
@@ -283,7 +285,7 @@ async function removePaths(
 
       nextWhitelist.splice(matchIndex, 1);
       changed = true;
-      const defaultAccess = checkWritablePath(workspace, [], target);
+      const defaultAccess = defaultPolicy.checkWritable(target);
       outcomes[index] = {
         path: target,
         status: "removed",

@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { getPlatformSupport, run } from "@microsoft/mxc-sdk/v1";
 import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
+import { createAccessPolicy } from "../src/access-policy.ts";
 import { serializeConfig } from "../src/config.ts";
 import { compilePolicy } from "../src/policy.ts";
 import {
@@ -63,9 +64,9 @@ async function runInPolicy(
     projectRoot: project,
     tmpDir,
   });
+  const policy = createAccessPolicy(workspace, whitelist);
   const request = compilePolicy({
-    workspace,
-    whitelist,
+    policy,
     command: buildPowerShellCommand(script, getPowerShellConfig()),
     environment: process.env,
     timeoutMs: 15_000,
