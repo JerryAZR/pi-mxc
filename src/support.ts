@@ -5,11 +5,25 @@ export interface MxcSupport {
   reason?: string;
 }
 
-/**
- * MXC's Windows native stdio transfer requires Node.js 24.21+ within the
- * Node.js 24 line, or Node.js 26.8+.
- */
-export function supportsWindowsNativeStdio(version: string): boolean {
+export interface PlatformSupportProbe {
+  isSupported: boolean;
+  reason?: string;
+  availableMethods: readonly string[];
+}
+
+export interface SupportDependencies {
+  getPlatformSupport?: () =>
+    | PlatformSupportProbe
+    | Promise<PlatformSupportProbe>;
+}
+
+async function defaultGetPlatformSupport(): Promise<PlatformSupportProbe> {
+  const { getPlatformSupport } = await import("@microsoft/mxc-sdk/v1");
+  return getPlatformSupport();
+}
+
+/** MXC's Windows native stdio range: Node 24.21+ or Node 26.8+. */
+function supportsWindowsNodeVersion(version: string): boolean {
   const match = version.match(/^(\d+)\.(\d+)/);
   if (!match) return false;
   const major = Number(match[1]);
@@ -19,18 +33,11 @@ export function supportsWindowsNativeStdio(version: string): boolean {
   return major > 26;
 }
 
-export async function detectMxcSupport(
-  platform: NodeJS.Platform = process.platform,
-  nodeVersion: string = process.versions.node,
+async function detectWindowsSupport(
+  nodeVersion: string,
+  dependencies: SupportDependencies,
 ): Promise<MxcSupport> {
-  if (platform !== "win32") {
-    return {
-      supported: false,
-      reason: "shell sandboxing is currently implemented only on Windows",
-    };
-  }
-
-  if (!supportsWindowsNativeStdio(nodeVersion)) {
+  if (!supportsWindowsNodeVersion(nodeVersion)) {
     return {
       supported: false,
       reason: `Node.js ${nodeVersion} does not support MXC native stdio on Windows (requires 24.21+ on Node 24, or 26.8+)`,
@@ -38,8 +45,9 @@ export async function detectMxcSupport(
   }
 
   try {
-    const { getPlatformSupport } = await import("@microsoft/mxc-sdk/v1");
-    const support = getPlatformSupport();
+    const getPlatformSupport =
+      dependencies.getPlatformSupport ?? defaultGetPlatformSupport;
+    const support = await getPlatformSupport();
     if (!support.isSupported) {
       return {
         supported: false,
@@ -55,5 +63,26 @@ export async function detectMxcSupport(
     return { supported: true };
   } catch (error) {
     return { supported: false, reason: errorMessage(error) };
+  }
+}
+
+/**
+ * Per-platform capability gate for the sandboxed shell. Each platform owns its
+ * own runtime and backend requirements; platforms not yet implemented report
+ * unsupported without probing MXC.
+ */
+export async function detectMxcSupport(
+  platform: NodeJS.Platform = process.platform,
+  nodeVersion: string = process.versions.node,
+  dependencies: SupportDependencies = {},
+): Promise<MxcSupport> {
+  switch (platform) {
+    case "win32":
+      return detectWindowsSupport(nodeVersion, dependencies);
+    default:
+      return {
+        supported: false,
+        reason: "shell sandboxing is not implemented on this platform yet",
+      };
   }
 }

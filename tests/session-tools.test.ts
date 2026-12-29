@@ -8,17 +8,59 @@ import {
   registerSessionTools,
   windowsActiveTools,
 } from "../src/session-tools.ts";
-import { supportsWindowsNativeStdio } from "../src/support.ts";
+import { detectMxcSupport } from "../src/support.ts";
 
-test("supportsWindowsNativeStdio matches MXC's Windows Node range", () => {
-  assert.equal(supportsWindowsNativeStdio("24.20.9"), false);
-  assert.equal(supportsWindowsNativeStdio("24.21.0"), true);
-  assert.equal(supportsWindowsNativeStdio("24.22.3"), true);
-  assert.equal(supportsWindowsNativeStdio("25.0.0"), false);
-  assert.equal(supportsWindowsNativeStdio("26.7.9"), false);
-  assert.equal(supportsWindowsNativeStdio("26.8.0"), true);
-  assert.equal(supportsWindowsNativeStdio("27.0.0"), true);
-  assert.equal(supportsWindowsNativeStdio("not-a-version"), false);
+test("detectMxcSupport gates Windows by Node version and ProcessContainer", async () => {
+  const supportedProbe = () => ({
+    isSupported: true,
+    availableMethods: ["processcontainer"],
+  });
+  for (const version of ["24.20.9", "25.0.0", "26.7.9", "not-a-version"]) {
+    const result = await detectMxcSupport("win32", version, {
+      getPlatformSupport: () => {
+        throw new Error("probe should not run for rejected Node versions");
+      },
+    });
+    assert.equal(result.supported, false);
+    assert.match(result.reason ?? "", /Node\.js/);
+  }
+  for (const version of ["24.21.0", "24.22.3", "26.8.0", "27.0.0"]) {
+    const result = await detectMxcSupport("win32", version, {
+      getPlatformSupport: supportedProbe,
+    });
+    assert.deepEqual(result, { supported: true });
+  }
+
+  const unavailable = await detectMxcSupport("win32", "24.22.3", {
+    getPlatformSupport: () => ({
+      isSupported: false,
+      reason: "PSEC missing",
+      availableMethods: [],
+    }),
+  });
+  assert.equal(unavailable.supported, false);
+  assert.match(unavailable.reason ?? "", /PSEC missing/);
+
+  const missingBackend = await detectMxcSupport("win32", "24.22.3", {
+    getPlatformSupport: () => ({
+      isSupported: true,
+      availableMethods: ["bubblewrap"],
+    }),
+  });
+  assert.equal(missingBackend.supported, false);
+  assert.match(missingBackend.reason ?? "", /ProcessContainer/);
+});
+
+test("detectMxcSupport reports unimplemented platforms without probing MXC", async () => {
+  for (const platform of ["linux", "darwin"] as const) {
+    const result = await detectMxcSupport(platform, "24.22.3", {
+      getPlatformSupport: () => {
+        throw new Error("probe should not run on unimplemented platforms");
+      },
+    });
+    assert.equal(result.supported, false);
+    assert.match(result.reason ?? "", /not implemented/);
+  }
 });
 
 test("windowsActiveTools disables bash and enables powershell", () => {
