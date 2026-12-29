@@ -4,6 +4,7 @@ import { parse, stringify } from "smol-toml";
 import {
   dedupePaths,
   isFullyQualifiedAbsolutePath,
+  isSamePath,
   normalizeStoredAbsolutePath,
   pathForFlavor,
 } from "./paths.ts";
@@ -50,6 +51,10 @@ export function emptyConfig(): MxcConfig {
 
 export function getConfigPath(workspace: Workspace): string {
   return pathForFlavor(workspace.flavor).join(workspace.projectRoot, ".pi", "mxc-config.toml");
+}
+
+export function isConfigPath(workspace: Workspace, target: string): boolean {
+  return isSamePath(getConfigPath(workspace), target, workspace.flavor);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

@@ -1,4 +1,4 @@
-import { loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
+import { isConfigPath, loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
 import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
 import { validateWritableTarget } from "./path-validation.ts";
 import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
@@ -149,6 +149,15 @@ async function addPaths(
     }
 
     const target = input.path;
+    if (isConfigPath(workspace, target)) {
+      outcomes[index] = {
+        path: target,
+        status: "rejected",
+        reason: "The pi-mxc config file is managed by the edit_permissions tool",
+      };
+      continue;
+    }
+
     const access = checkWritablePath(workspace, loaded.config.whitelist, target);
     if (access.allowed) {
       outcomes[index] = { path: target, status: "already_allowed", coveredBy: access.coveredBy };

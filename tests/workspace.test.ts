@@ -90,6 +90,25 @@ test("checkWritablePath is the shared allowed/covering-root decision", () => {
   });
 });
 
+test("checkWritablePath protects the pi-mxc config file", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  const configPath = "C:\\Work\\proj\\.pi\\mxc-config.toml";
+  assert.deepEqual(checkWritablePath(workspace, [], configPath), { allowed: false });
+  assert.deepEqual(
+    checkWritablePath(workspace, [], "c:\\work\\proj\\.PI\\MXC-CONFIG.TOML"),
+    { allowed: false },
+  );
+  assert.deepEqual(checkWritablePath(workspace, [configPath], configPath), { allowed: false });
+  assert.deepEqual(checkWritablePath(workspace, [], "C:\\Work\\proj\\.pi\\other.toml"), {
+    allowed: true,
+    coveredBy: "C:\\Work\\proj",
+  });
+});
+
 test("file whitelist entries cover only that exact path", () => {
   const workspace = createWorkspace({
     projectRoot: "C:\\Work\\proj",

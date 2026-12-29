@@ -1,4 +1,5 @@
 import os from "node:os";
+import { isConfigPath } from "./config.ts";
 import {
   currentPathFlavor,
   dedupePaths,
@@ -72,6 +73,7 @@ export function checkWritablePath(
   whitelist: readonly string[],
   target: string,
 ): WritableAccess {
+  if (isConfigPath(workspace, target)) return { allowed: false };
   const coveredBy = findCoveringWritableRoot(
     workspace,
     effectiveWritableRoots(workspace, whitelist),

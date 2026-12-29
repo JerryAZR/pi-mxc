@@ -230,6 +230,26 @@ test("add accepts an existing file and covers only that path", async () => {
   });
 });
 
+test("add rejects the protected config path without prompting", async () => {
+  await withEnv(async (env) => {
+    const configPath = getConfigPath(env.workspace);
+    let prompts = 0;
+    const result = await runAdd(env, [configPath], {
+      confirm: async () => {
+        prompts += 1;
+        return { approved: true };
+      },
+    });
+
+    assert.equal(prompts, 0);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
+    assert.equal(result.outcomes[0]!.status, "rejected");
+    assert.match(result.outcomes[0]!.reason ?? "", /managed by the edit_permissions tool/);
+    assert.equal(fs.existsSync(configPath), false);
+  });
+});
+
 test("add allows a nonexistent path when its immediate parent exists", async () => {
   await withEnv(async (env) => {
     const missing = path.join(env.outside, "newfile.txt");
