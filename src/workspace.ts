@@ -50,4 +50,9 @@ export async function createResolvedWorkspace(init: WorkspaceInit): Promise<Work
   return createWorkspace({ projectRoot, cwd: base.cwd, tmpDir, flavor: base.flavor });
 }
 
+/** Resolve the standard workspace for a pi project cwd. */
+export function resolveProjectWorkspace(projectRoot: string): Promise<Workspace> {
+  return createResolvedWorkspace({ projectRoot, tmpDir: os.tmpdir() });
+}
+
 

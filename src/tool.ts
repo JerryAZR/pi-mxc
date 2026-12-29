@@ -1,4 +1,3 @@
-import os from "node:os";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -11,7 +10,7 @@ import {
   type EditPermissionsResult,
   type RemovePathOutcome,
 } from "./edit-permissions.ts";
-import { createResolvedWorkspace } from "./workspace.ts";
+import { resolveProjectWorkspace } from "./workspace.ts";
 
 export const EDIT_PERMISSIONS_TOOL_NAME = "edit_permissions";
 
@@ -104,7 +103,7 @@ export function createEditPermissionsTool() {
     parameters: editPermissionsSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const workspace = await createResolvedWorkspace({ projectRoot: ctx.cwd, tmpDir: os.tmpdir() });
+      const workspace = await resolveProjectWorkspace(ctx.cwd);
       const result = await editPermissions({
         workspace,
         paths: params.paths,

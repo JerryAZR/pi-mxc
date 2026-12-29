@@ -1,4 +1,3 @@
-import os from "node:os";
 import {
   isToolCallEventType,
   type ExtensionAPI,
@@ -10,7 +9,7 @@ import { createAccessPolicy } from "./access-policy.ts";
 import { loadConfig } from "./config.ts";
 import { isWindowsTempShellPath, resolveAgentPath } from "./path-resolver.ts";
 import { errorMessage } from "./util.ts";
-import { createResolvedWorkspace } from "./workspace.ts";
+import { resolveProjectWorkspace } from "./workspace.ts";
 
 export async function guardWriteOrEditToolCall(
   event: ToolCallEvent,
@@ -20,10 +19,7 @@ export async function guardWriteOrEditToolCall(
     return undefined;
   }
 
-  const workspace = await createResolvedWorkspace({
-    projectRoot: ctx.cwd,
-    tmpDir: os.tmpdir(),
-  });
+  const workspace = await resolveProjectWorkspace(ctx.cwd);
   const rawPath = event.input.path;
 
   let target: string;

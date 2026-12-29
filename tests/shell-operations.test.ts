@@ -4,7 +4,7 @@ import {
   buildPowerShellCommand,
   buildWindowsCommandLine,
   quoteWindowsArgument,
-} from "../src/shell-operations.ts";
+} from "../src/powershell-command.ts";
 
 test("quoteWindowsArgument follows Windows CreateProcess quoting rules", () => {
   assert.equal(quoteWindowsArgument(""), '""');
