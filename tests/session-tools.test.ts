@@ -63,6 +63,11 @@ function makeFakePi(initialActive: string[]) {
         await handler({ type: "session_start", reason: "startup" }, ctx);
       }
     },
+    emitSessionShutdown: async (ctx: Partial<ExtensionContext>) => {
+      for (const handler of handlers.get("session_shutdown") ?? []) {
+        await handler({ type: "session_shutdown", reason: "reload" }, ctx);
+      }
+    },
   };
 }
 

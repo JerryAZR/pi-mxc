@@ -1,11 +1,13 @@
 import {
   createPowerShellToolDefinition,
   type ExtensionAPI,
-  type ExtensionContext,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createMxcPowerShellOperations } from "./shell-operations.ts";
-import { PI_MXC_STATUS_KEY } from "./status.ts";
+import {
+  createStatusController,
+  type StatusController,
+} from "./status.ts";
 import { detectMxcSupport, type MxcSupport } from "./support.ts";
 
 export { PI_MXC_STATUS_KEY } from "./status.ts";
@@ -14,6 +16,7 @@ export interface SessionToolDependencies {
   platform?: NodeJS.Platform;
   detectSupport?: () => Promise<MxcSupport>;
   createPowerShellOperations?: () => Promise<PowerShellOperations> | PowerShellOperations;
+  status?: StatusController;
 }
 
 /**
@@ -33,23 +36,18 @@ export function registerSessionTools(
 ): void {
   const platform = dependencies.platform ?? process.platform;
   const detectSupport = dependencies.detectSupport ?? detectMxcSupport;
-  let statusContext: ExtensionContext | undefined;
+  const status = dependencies.status ?? createStatusController();
   const createOperations =
     dependencies.createPowerShellOperations ??
-    (() =>
-      createMxcPowerShellOperations({
-        onStatus: (message) => {
-          statusContext?.ui.setStatus(PI_MXC_STATUS_KEY, message);
-        },
-      }));
+    (() => createMxcPowerShellOperations({ status }));
 
   let powerShellRegistered = false;
 
   pi.on("session_start", async (_event, ctx) => {
-    statusContext = ctx;
+    status.bind(ctx.ui);
     if (platform !== "win32") {
-      ctx.ui.setStatus(
-        PI_MXC_STATUS_KEY,
+      status.setIssue(
+        "availability",
         "MXC shell sandbox unavailable: shell tools are not sandboxed",
       );
       return;
@@ -58,8 +56,8 @@ export function registerSessionTools(
     const support = await detectSupport();
     if (!support.supported) {
       const reason = support.reason ?? "MXC is unavailable";
-      ctx.ui.setStatus(
-        PI_MXC_STATUS_KEY,
+      status.setIssue(
+        "availability",
         `MXC shell sandbox unavailable (${reason}); shell tools are not sandboxed`,
       );
       return;
@@ -86,6 +84,10 @@ export function registerSessionTools(
       pi.setActiveTools(next);
     }
 
-    ctx.ui.setStatus(PI_MXC_STATUS_KEY, undefined);
+    status.clearAll();
+  });
+
+  pi.on("session_shutdown", () => {
+    status.unbind();
   });
 }

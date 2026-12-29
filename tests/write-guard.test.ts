@@ -6,6 +6,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { getConfigPath, saveConfig } from "../src/config.ts";
 import { currentPathFlavor } from "../src/paths.ts";
+import { createStatusController } from "../src/status.ts";
 import { guardWriteOrEditToolCall } from "../src/write-guard.ts";
 import { createWorkspace } from "../src/workspace.ts";
 import { makeTempDir } from "./helpers.ts";
@@ -192,17 +193,16 @@ test("invalid config is reported and fails safe without widening access", async 
     const configPath = getConfigPath(workspaceFor(env.project));
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
     const statuses: Array<[string, string | undefined]> = [];
-    const ctx = {
-      cwd: env.project,
-      ui: {
-        setStatus(key: string, text: string | undefined) {
-          statuses.push([key, text]);
-        },
+    const status = createStatusController();
+    status.bind({
+      setStatus(key: string, text: string | undefined) {
+        statuses.push([key, text]);
       },
-    } as any;
+    });
+    const ctx = { cwd: env.project } as any;
 
     assert.equal(
-      await guardWriteOrEditToolCall(writeEvent(path.join(env.project, "ok.txt")), ctx),
+      await guardWriteOrEditToolCall(writeEvent(path.join(env.project, "ok.txt")), ctx, status),
       undefined,
     );
     assert.ok(
@@ -213,6 +213,7 @@ test("invalid config is reported and fails safe without widening access", async 
     const blocked = await guardWriteOrEditToolCall(
       writeEvent(path.join(env.outside, "blocked.txt")),
       ctx,
+      status,
     );
     assert.equal(blocked?.block, true);
     assert.match(blocked?.reason ?? "", /Config error/);

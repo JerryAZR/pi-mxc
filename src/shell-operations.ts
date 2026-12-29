@@ -15,6 +15,7 @@ import {
   preparePowerShellEnvironment,
   resolvePowerShellConfig,
 } from "./powershell-command.ts";
+import type { StatusWriter } from "./status.ts";
 import { errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
@@ -40,7 +41,7 @@ function resolveTimeoutMs(timeout: number | undefined): number | undefined {
 }
 
 export interface MxcPowerShellOperationsOptions {
-  onStatus?: (message: string | undefined) => void;
+  status?: StatusWriter;
   localOperations?: PowerShellOperations;
   spawn?: MxcSpawnFunction;
 }
@@ -54,7 +55,7 @@ export interface MxcPowerShellOperationsOptions {
 export function createMxcPowerShellOperations(
   options: MxcPowerShellOperationsOptions = {},
 ): PowerShellOperations {
-  const reportStatus = options.onStatus;
+  const status = options.status;
   const localOperations = options.localOperations ?? createLocalPowerShellOperations();
 
   return {
@@ -76,11 +77,13 @@ export function createMxcPowerShellOperations(
 
       const workspace = await resolveProjectWorkspace(cwd);
       const resolved = await resolveEffectivePolicy(workspace);
-      const hasConfigIssues = resolved.issues.length > 0;
-      if (hasConfigIssues) {
-        reportStatus?.(
+      if (resolved.issues.length > 0) {
+        status?.setIssue(
+          "config",
           `Invalid pi-mxc config (${summarizeConfigIssues(resolved.issues)}); using default writable roots`,
         );
+      } else {
+        status?.clearIssue("config");
       }
 
       const request = compilePolicy({
@@ -96,13 +99,12 @@ export function createMxcPowerShellOperations(
           onData,
           ...(signal !== undefined ? { signal } : {}),
           ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
-          onSpawned: () => {
-            if (!hasConfigIssues) reportStatus?.(undefined);
-          },
+          onSpawned: () => status?.clearIssue("sandbox"),
         });
       } catch (error) {
         if (error instanceof MxcLaunchError) {
-          reportStatus?.(
+          status?.setIssue(
+            "sandbox",
             `MXC shell sandbox unavailable (${errorMessage(error)}); PowerShell is unsandboxed`,
           );
           return localOperations.exec(command, cwd, { onData, signal, timeout, env });
@@ -114,7 +116,7 @@ export function createMxcPowerShellOperations(
             (error.message === "aborted" || error.message.startsWith("timeout:"))
           )
         ) {
-          reportStatus?.(`MXC shell error (${errorMessage(error)})`);
+          status?.setIssue("sandbox", `MXC shell error (${errorMessage(error)})`);
         }
         throw error;
       }

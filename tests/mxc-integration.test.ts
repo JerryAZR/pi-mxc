@@ -12,6 +12,7 @@ import {
   buildPowerShellCommand,
   createMxcPowerShellOperations,
 } from "../src/shell-operations.ts";
+import type { StatusWriter } from "../src/status.ts";
 import { createResolvedWorkspace } from "../src/workspace.ts";
 import { withTempDir } from "./helpers.ts";
 
@@ -31,6 +32,19 @@ function psLiteral(value: string): string {
   return value.replaceAll("'", "''");
 }
 
+function recordingStatus(): { writer: StatusWriter; messages: () => string[] } {
+  const messages: string[] = [];
+  return {
+    writer: {
+      setIssue(_source, message) {
+        messages.push(message);
+      },
+      clearIssue() {},
+    },
+    messages: () => messages,
+  };
+}
+
 async function runPowerShell(
   project: string,
   script: string,
@@ -38,12 +52,12 @@ async function runPowerShell(
     env?: NodeJS.ProcessEnv;
     timeout?: number;
     signal?: AbortSignal;
-    onStatus?: (message: string | undefined) => void;
+    status?: StatusWriter;
   } = {},
 ): Promise<{ exitCode: number | null; output: string }> {
   const chunks: Buffer[] = [];
   const operations = createMxcPowerShellOperations(
-    options.onStatus !== undefined ? { onStatus: options.onStatus } : {},
+    options.status !== undefined ? { status: options.status } : {},
   );
   const result = await operations.exec(script, project, {
     onData: (data) => chunks.push(data),
@@ -176,16 +190,14 @@ test(
   async () => {
     await withTempDir(async (project) => {
       await fs.writeFile(path.join(project, ".pi-mxc.toml"), "version = 1\nwhitelist = [", "utf8");
-      const statuses: Array<string | undefined> = [];
+      const status = recordingStatus();
       const result = await runPowerShell(project, "Write-Output 'DEFAULT_OK'", {
-        onStatus: (message) => statuses.push(message),
+        status: status.writer,
       });
       assert.equal(result.exitCode, 0);
       assert.match(result.output, /DEFAULT_OK/);
       assert.ok(
-        statuses.some(
-          (message) => message?.includes("Invalid pi-mxc config") ?? false,
-        ),
+        status.messages().some((message) => message.includes("Invalid pi-mxc config")),
       );
     });
   },
@@ -284,11 +296,11 @@ test(
   { skip: process.platform !== "win32" },
   async () => {
     await withTempDir(async (project) => {
-      const statuses: Array<string | undefined> = [];
+      const status = recordingStatus();
       let localCalls = 0;
       const output: Buffer[] = [];
       const operations = createMxcPowerShellOperations({
-        onStatus: (message) => statuses.push(message),
+        status: status.writer,
         spawn: async () => {
           throw new Error("mxc boom");
         },
@@ -308,9 +320,12 @@ test(
       assert.equal(result.exitCode, 7);
       assert.equal(Buffer.concat(output).toString("utf8"), "local:Get-ChildItem");
       assert.ok(
-        statuses.some((message) =>
-          message?.includes("PowerShell is unsandboxed") && message.includes("mxc boom"),
-        ),
+        status
+          .messages()
+          .some(
+            (message) =>
+              message.includes("PowerShell is unsandboxed") && message.includes("mxc boom"),
+          ),
       );
     });
   },
