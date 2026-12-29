@@ -186,22 +186,36 @@ test("maps Git Bash /tmp paths and rewrites the tool input on Windows", async ()
   }
 });
 
-test("invalid config fails safe without widening access", async () => {
+test("invalid config is reported and fails safe without widening access", async () => {
   const env = createEnv();
   try {
     const configPath = getConfigPath(workspaceFor(env.project));
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
+    const statuses: Array<[string, string | undefined]> = [];
+    const ctx = {
+      cwd: env.project,
+      ui: {
+        setStatus(key: string, text: string | undefined) {
+          statuses.push([key, text]);
+        },
+      },
+    } as any;
 
     assert.equal(
-      await guardWriteOrEditToolCall(writeEvent(path.join(env.project, "ok.txt")), context(env.project)),
+      await guardWriteOrEditToolCall(writeEvent(path.join(env.project, "ok.txt")), ctx),
       undefined,
+    );
+    assert.ok(
+      statuses.some(
+        ([key, text]) => key === "pi-mxc" && (text ?? "").includes("Invalid pi-mxc config"),
+      ),
     );
     const blocked = await guardWriteOrEditToolCall(
       writeEvent(path.join(env.outside, "blocked.txt")),
-      context(env.project),
+      ctx,
     );
     assert.equal(blocked?.block, true);
+    assert.match(blocked?.reason ?? "", /Config error/);
   } finally {
     env.cleanup();
   }

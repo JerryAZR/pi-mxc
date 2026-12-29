@@ -3,8 +3,7 @@ import {
   createLocalPowerShellOperations,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
-import { createAccessPolicy } from "./access-policy.ts";
-import { loadConfig } from "./config.ts";
+import { resolveEffectivePolicy, summarizeConfigIssues } from "./effective-policy.ts";
 import {
   executeMxcRequest,
   MxcLaunchError,
@@ -76,12 +75,16 @@ export function createMxcPowerShellOperations(
       }
 
       const workspace = await resolveProjectWorkspace(cwd);
-      const loaded = await loadConfig(workspace);
-      const whitelist = loaded.ok ? loaded.config.whitelist : [];
-      const policy = createAccessPolicy(workspace, whitelist);
+      const resolved = await resolveEffectivePolicy(workspace);
+      const hasConfigIssues = resolved.issues.length > 0;
+      if (hasConfigIssues) {
+        reportStatus?.(
+          `Invalid pi-mxc config (${summarizeConfigIssues(resolved.issues)}); using default writable roots`,
+        );
+      }
 
       const request = compilePolicy({
-        policy,
+        policy: resolved.policy,
         command: fullCommand,
         environment: commandEnvironment,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -93,7 +96,9 @@ export function createMxcPowerShellOperations(
           onData,
           ...(signal !== undefined ? { signal } : {}),
           ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
-          onSpawned: () => reportStatus?.(undefined),
+          onSpawned: () => {
+            if (!hasConfigIssues) reportStatus?.(undefined);
+          },
         });
       } catch (error) {
         if (error instanceof MxcLaunchError) {

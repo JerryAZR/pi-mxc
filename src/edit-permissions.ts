@@ -1,5 +1,6 @@
 import { createAccessPolicy } from "./access-policy.ts";
-import { loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
+import { updateConfig, type ConfigIssue } from "./config.ts";
+import { resolveEffectivePolicy } from "./effective-policy.ts";
 import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
 import { resolveAgentPath } from "./path-resolver.ts";
 import { validateWritableTarget } from "./path-validation.ts";
@@ -135,12 +136,14 @@ async function addPaths(
   prepared: readonly PreparedInput[],
 ): Promise<EditPermissionsResult> {
   const { workspace } = params;
-  const loaded = await loadConfig(workspace);
-  if (!loaded.ok) return configErrorResult("add", loaded.path, loaded.issues);
+  const resolved = await resolveEffectivePolicy(workspace);
+  if (resolved.issues.length > 0) {
+    return configErrorResult("add", resolved.configPath, resolved.issues);
+  }
 
   const outcomes = new Array<AddPathOutcome | undefined>(prepared.length);
   const candidates: Candidate[] = [];
-  const policy = createAccessPolicy(workspace, loaded.config.whitelist);
+  const policy = resolved.policy;
 
   for (let index = 0; index < prepared.length; index += 1) {
     const input = prepared[index]!;
@@ -181,8 +184,8 @@ async function addPaths(
     return {
       ok: true,
       action: "add",
-      configPath: loaded.path,
-      whitelist: loaded.config.whitelist,
+      configPath: resolved.configPath,
+      whitelist: [...policy.whitelist],
       outcomes: settledOutcomes(outcomes),
     };
   }
@@ -221,8 +224,8 @@ async function addPaths(
     return {
       ok: true,
       action: "add",
-      configPath: loaded.path,
-      whitelist: loaded.config.whitelist,
+      configPath: resolved.configPath,
+      whitelist: [...policy.whitelist],
       ...(approvalNote !== undefined ? { approvalNote } : {}),
       outcomes: settledOutcomes(outcomes),
     };

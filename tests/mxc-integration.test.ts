@@ -171,6 +171,27 @@ test(
 );
 
 test(
+  "invalid config is reported and treated as an empty whitelist",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(async (project) => {
+      await fs.writeFile(path.join(project, ".pi-mxc.toml"), "version = 1\nwhitelist = [", "utf8");
+      const statuses: Array<string | undefined> = [];
+      const result = await runPowerShell(project, "Write-Output 'DEFAULT_OK'", {
+        onStatus: (message) => statuses.push(message),
+      });
+      assert.equal(result.exitCode, 0);
+      assert.match(result.output, /DEFAULT_OK/);
+      assert.ok(
+        statuses.some(
+          (message) => message?.includes("Invalid pi-mxc config") ?? false,
+        ),
+      );
+    });
+  },
+);
+
+test(
   "file and directory whitelist entries cover expected paths only",
   { skip: integrationSkip },
   async () => {

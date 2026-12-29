@@ -5,9 +5,10 @@ import {
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createMxcPowerShellOperations } from "./shell-operations.ts";
+import { PI_MXC_STATUS_KEY } from "./status.ts";
 import { detectMxcSupport, type MxcSupport } from "./support.ts";
 
-export const PI_MXC_STATUS_KEY = "pi-mxc";
+export { PI_MXC_STATUS_KEY } from "./status.ts";
 
 export interface SessionToolDependencies {
   platform?: NodeJS.Platform;

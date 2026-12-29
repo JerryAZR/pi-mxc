@@ -5,15 +5,15 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { createAccessPolicy } from "./access-policy.ts";
-import { loadConfig } from "./config.ts";
+import { resolveEffectivePolicy, summarizeConfigIssues } from "./effective-policy.ts";
 import { isWindowsTempShellPath, resolveAgentPath } from "./path-resolver.ts";
+import { PI_MXC_STATUS_KEY } from "./status.ts";
 import { errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
 export async function guardWriteOrEditToolCall(
   event: ToolCallEvent,
-  ctx: Pick<ExtensionContext, "cwd">,
+  ctx: Pick<ExtensionContext, "cwd"> & { ui?: ExtensionContext["ui"] },
 ): Promise<ToolCallEventResult | undefined> {
   if (!isToolCallEventType("write", event) && !isToolCallEventType("edit", event)) {
     return undefined;
@@ -35,14 +35,22 @@ export async function guardWriteOrEditToolCall(
     };
   }
 
-  const loaded = await loadConfig(workspace);
-  const whitelist = loaded.ok ? loaded.config.whitelist : [];
-  const access = createAccessPolicy(workspace, whitelist).checkWritable(target);
+  const resolved = await resolveEffectivePolicy(workspace);
+  if (resolved.issues.length > 0) {
+    ctx.ui?.setStatus(
+      PI_MXC_STATUS_KEY,
+      `Invalid pi-mxc config (${summarizeConfigIssues(resolved.issues)}); using default writable roots`,
+    );
+  }
+
+  const access = resolved.policy.checkWritable(target);
   if (!access.allowed) {
     const reason =
       access.reason === "protected_config"
         ? "The pi-mxc config file is managed; use edit_permissions to change permissions."
-        : `Write access to ${target} is not allowed; use edit_permissions to request access.`;
+        : resolved.issues.length > 0
+          ? `Write access to ${target} is not allowed; use edit_permissions to request access. Config error: ${summarizeConfigIssues(resolved.issues)}`
+          : `Write access to ${target} is not allowed; use edit_permissions to request access.`;
     return { block: true, reason };
   }
 
