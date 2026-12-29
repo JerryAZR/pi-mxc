@@ -121,14 +121,13 @@ test(
         await fs.mkdir(outsideDir);
 
         const script = [
-          "New-Item -ItemType Directory -Force -Path '.pi' | Out-Null",
           "function TryWrite($path, $label) {",
           "  try { Set-Content -LiteralPath $path -Value $label -ErrorAction Stop; Write-Output ($label + ':OK') }",
           "  catch { Write-Output ($label + ':DENIED') }",
           "}",
           "TryWrite 'project.txt' 'PROJECT'",
-          "TryWrite '.pi\\mxc-config.toml' 'CONFIG'",
-          "TryWrite '.pi\\other.toml' 'SIBLING'",
+          "TryWrite '.pi-mxc.toml' 'CONFIG'",
+          "TryWrite 'other.toml' 'SIBLING'",
           `TryWrite '${psLiteral(outsideFile)}' 'OUTSIDE'`,
         ].join("\n");
 
@@ -139,13 +138,13 @@ test(
         assert.match(result.output, /SIBLING:OK/);
         assert.match(result.output, /OUTSIDE:DENIED/);
         assert.equal(await fs.stat(path.join(project, "project.txt")).then(() => true, () => false), true);
-        assert.equal(await fs.stat(path.join(project, ".pi", "other.toml")).then(() => true, () => false), true);
-        assert.equal(await fs.stat(path.join(project, ".pi", "mxc-config.toml")).then(() => true, () => false), false);
+        assert.equal(await fs.stat(path.join(project, "other.toml")).then(() => true, () => false), true);
+        assert.equal(await fs.stat(path.join(project, ".pi-mxc.toml")).then(() => true, () => false), false);
         assert.equal(await fs.stat(outsideFile).then(() => true, () => false), false);
 
         const canonicalOutside = path.join(await fs.realpath(outsideDir), "outside.txt");
         await fs.writeFile(
-          path.join(project, ".pi", "mxc-config.toml"),
+          path.join(project, ".pi-mxc.toml"),
           serializeConfig({ version: 1, whitelist: [canonicalOutside] }),
           "utf8",
         );
@@ -153,7 +152,7 @@ test(
         const reloaded = await runPowerShell(
           project,
           [
-            "Get-Content -LiteralPath '.pi\\mxc-config.toml' -ErrorAction Stop | Out-Null",
+            "Get-Content -LiteralPath '.pi-mxc.toml' -ErrorAction Stop | Out-Null",
             "Write-Output 'READ:OK'",
             `try { Set-Content -LiteralPath '${psLiteral(outsideFile)}' -Value 'now' -ErrorAction Stop; Write-Output 'OUTSIDE2:OK' } catch { Write-Output 'OUTSIDE2:DENIED' }`,
           ].join("\n"),
@@ -254,27 +253,6 @@ test(
       await assert.rejects(
         runPowerShell(project, "Write-Output never", { signal: preAborted.signal }),
         (error: unknown) => error instanceof Error && error.message === "aborted",
-      );
-    });
-  },
-);
-
-test(
-  "PowerShell operations keep running when config protection is unavailable and report status",
-  { skip: integrationSkip },
-  async () => {
-    await withTempDir(async (project) => {
-      await fs.writeFile(path.join(project, ".pi"), "not a directory", "utf8");
-      const statuses: Array<string | undefined> = [];
-      const result = await runPowerShell(project, "Write-Output 'STILL_RUNS'", {
-        onStatus: (message) => statuses.push(message),
-      });
-      assert.equal(result.exitCode, 0);
-      assert.match(result.output, /STILL_RUNS/);
-      assert.ok(
-        statuses.some(
-          (message) => message?.includes("config file is not write-protected") ?? false,
-        ),
       );
     });
   },

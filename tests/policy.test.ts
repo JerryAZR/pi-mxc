@@ -85,7 +85,7 @@ test("compilePolicy omits environment and timeout when not provided", () => {
   assert.equal(request.workingDirectory, "/project");
   assert.deepEqual(request.filesystem, {
     readwritePaths: ["/project", "/tmp", "/allowed"],
-    readonlyPaths: ["/", "/project/.pi/mxc-config.toml"],
+    readonlyPaths: ["/", "/project/.pi-mxc.toml"],
   });
 });
 
@@ -96,11 +96,11 @@ test("access policy export uses workspace roots independent of cwd", () => {
     tmpDir: "/tmp",
     flavor: "posix",
   });
-  const policy = createAccessPolicy(workspace, ["/project/.pi/mxc-config.toml"]);
+  const policy = createAccessPolicy(workspace, ["/project/.pi-mxc.toml"]);
   const exported = policy.toMxcFilesystemPolicy();
 
   assert.deepEqual(exported.readwritePaths, ["/project", "/tmp"]);
-  assert.ok(exported.readonlyPaths?.includes("/project/.pi/mxc-config.toml"));
+  assert.ok(exported.readonlyPaths?.includes("/project/.pi-mxc.toml"));
 });
 
 test("cleanEnvironment filters non-string values", () => {

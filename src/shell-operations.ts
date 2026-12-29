@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ContainerRequest } from "@microsoft/mxc-sdk/v1";
 import { createAccessPolicy } from "./access-policy.ts";
-import { ensureConfigDirectory, loadConfig } from "./config.ts";
+import { loadConfig } from "./config.ts";
 import { compilePolicy, cleanEnvironment } from "./policy.ts";
 import { errorMessage } from "./util.ts";
 import { createResolvedWorkspace } from "./workspace.ts";
@@ -162,7 +162,7 @@ function streamDone(
 
 /**
  * PowerShell operations backed by MXC ProcessContainer. The writable roots are
- * reloaded from `.pi/mxc-config.toml` for every command so permission changes
+ * reloaded from `.pi-mxc.toml` for every command so permission changes
  * take effect without restarting the session.
  */
 export function createMxcPowerShellOperations(
@@ -192,14 +192,6 @@ export function createMxcPowerShellOperations(
         projectRoot: cwd,
         tmpDir: os.tmpdir(),
       });
-      let configWarning: string | undefined;
-      try {
-        await ensureConfigDirectory(workspace);
-      } catch (error) {
-        configWarning = `MXC config file is not write-protected (${errorMessage(error)})`;
-        reportStatus?.(configWarning);
-      }
-
       const loaded = await loadConfig(workspace);
       const whitelist = loaded.ok ? loaded.config.whitelist : [];
       const policy = createAccessPolicy(workspace, whitelist);
@@ -221,7 +213,7 @@ export function createMxcPowerShellOperations(
         );
         return localOperations.exec(command, cwd, { onData, signal, timeout, env });
       }
-      if (configWarning === undefined) reportStatus?.(undefined);
+      reportStatus?.(undefined);
 
       const outputDone = Promise.all([
         streamDone(proc.standardOutput, onData),

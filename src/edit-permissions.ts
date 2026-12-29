@@ -112,7 +112,7 @@ function approvalMessage(candidates: readonly Candidate[], reason?: string): str
   if (reason !== undefined && reason.trim() !== "") {
     lines.push("", `Reason: ${reason.trim()}`);
   }
-  lines.push("", "Approved paths are saved to .pi/mxc-config.toml.");
+  lines.push("", "Approved paths are saved to .pi-mxc.toml.");
   return lines.join("\n");
 }
 

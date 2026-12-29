@@ -76,7 +76,6 @@ test("serializeConfig round-trips paths with quotes, controls, backslashes, and 
     );
     const config: MxcConfig = { version: 1, whitelist: entries };
 
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(getConfigPath(workspace), serializeConfig(config), "utf8");
     const loaded = await loadConfig(workspace);
     assert.equal(loaded.ok, true);
@@ -146,7 +145,6 @@ test("saveConfig refuses non-absolute entries", async () => {
 test("invalid TOML returns a parse_error issue", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(getConfigPath(workspace), "version = [", "utf8");
     const loaded = await loadConfig(workspace);
     assert.equal(loaded.ok, false);
@@ -159,7 +157,6 @@ test("invalid TOML returns a parse_error issue", async () => {
 test("relative whitelist entries return invalid_path issues", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(
       getConfigPath(workspace),
       `version = 1\nwhitelist = ["relative/path"]\n`,
@@ -176,7 +173,6 @@ test("relative whitelist entries return invalid_path issues", async () => {
 test("unknown keys and wrong versions report structured issues", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(getConfigPath(workspace), `version = 2\nwhiteList = []\n`, "utf8");
     const loaded = await loadConfig(workspace);
     assert.equal(loaded.ok, false);
@@ -191,7 +187,6 @@ test("non-string whitelist entries report invalid_type issues", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
     const okPath = path.join(dir, "ok").replace(/\\/g, "\\\\");
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(
       getConfigPath(workspace),
       `version = 1\nwhitelist = ["${okPath}", 42]\n`,
@@ -209,7 +204,6 @@ test("non-string whitelist entries report invalid_type issues", async () => {
 test("whitelist must be an array", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(getConfigPath(workspace), `version = 1\nwhitelist = "x"\n`, "utf8");
     const loaded = await loadConfig(workspace);
     assert.equal(loaded.ok, false);
@@ -267,7 +261,6 @@ test("updateConfig returning null skips writing", async () => {
 test("updateConfig does not mutate invalid config", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
-    fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
     fs.writeFileSync(getConfigPath(workspace), "version = 1\nwhitelist = [", "utf8");
 
     let called = false;

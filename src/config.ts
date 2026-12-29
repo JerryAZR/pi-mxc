@@ -50,18 +50,7 @@ export function emptyConfig(): MxcConfig {
 }
 
 export function getConfigPath(workspace: Workspace): string {
-  return pathForFlavor(workspace.flavor).join(workspace.projectRoot, ".pi", "mxc-config.toml");
-}
-
-/** Ensure the config parent directory exists so MXC enforces its read-only carve-out. */
-export async function ensureConfigDirectory(workspace: Workspace): Promise<void> {
-  const configPath = getConfigPath(workspace);
-  const configDir = pathForFlavor(workspace.flavor).dirname(configPath);
-  try {
-    await fs.mkdir(configDir, { recursive: true });
-  } catch (error) {
-    throw new Error(`Cannot create config directory ${configDir}: ${errorMessage(error)}`);
-  }
+  return pathForFlavor(workspace.flavor).join(workspace.projectRoot, ".pi-mxc.toml");
 }
 
 export function isConfigPath(workspace: Workspace, target: string): boolean {
@@ -151,7 +140,7 @@ function validateConfig(
   return { config: { version: CONFIG_VERSION, whitelist }, issues };
 }
 
-/** Read and validate `.pi/mxc-config.toml`. Invalid config returns structured issues. */
+/** Read and validate `.pi-mxc.toml`. Invalid config returns structured issues. */
 export async function loadConfig(workspace: Workspace): Promise<ConfigReadResult> {
   const configPath = getConfigPath(workspace);
   let text: string;
@@ -206,7 +195,6 @@ async function writeConfigUnlocked(
   const nextConfig = validation.config;
 
   try {
-    await ensureConfigDirectory(workspace);
     await fs.writeFile(configPath, serializeConfig(nextConfig), "utf8");
   } catch (error) {
     return {

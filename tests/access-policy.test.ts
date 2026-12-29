@@ -48,13 +48,13 @@ test("checkWritable protects the pi-mxc config file", () => {
     tmpDir: "C:\\Temp",
     flavor: "windows",
   });
-  const configPath = "C:\\Work\\proj\\.pi\\mxc-config.toml";
+  const configPath = "C:\\Work\\proj\\.pi-mxc.toml";
   const policy = createAccessPolicy(workspace, []);
   assert.deepEqual(policy.checkWritable(configPath), {
     allowed: false,
     reason: "protected_config",
   });
-  assert.deepEqual(policy.checkWritable("c:\\work\\proj\\.PI\\MXC-CONFIG.TOML"), {
+  assert.deepEqual(policy.checkWritable("c:\\work\\proj\\.PI-MXC.TOML"), {
     allowed: false,
     reason: "protected_config",
   });
@@ -63,7 +63,7 @@ test("checkWritable protects the pi-mxc config file", () => {
     allowed: false,
     reason: "protected_config",
   });
-  assert.deepEqual(withConfigInWhitelist.checkWritable("C:\\Work\\proj\\.pi\\other.toml"), {
+  assert.deepEqual(withConfigInWhitelist.checkWritable("C:\\Work\\proj\\other.toml"), {
     allowed: true,
     coveredBy: "C:\\Work\\proj",
   });
