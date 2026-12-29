@@ -1,5 +1,6 @@
 import os from "node:os";
 import { isConfigPath } from "./config.ts";
+import { resolveRealPath } from "./path-resolver.ts";
 import {
   currentPathFlavor,
   dedupePaths,
@@ -33,9 +34,23 @@ export function createWorkspace(init: WorkspaceInit): Workspace {
   return { projectRoot, cwd, tmpDir, flavor };
 }
 
-/** Resolve a tool-provided path against the workspace cwd. */
-export function resolveWorkspacePath(workspace: Workspace, input: string): string {
-  return normalizeAbsolutePath(input, workspace.cwd, workspace.flavor);
+async function resolveExistingPath(value: string, flavor: PathFlavor): Promise<string> {
+  try {
+    return await resolveRealPath(value, flavor);
+  } catch {
+    return normalizeAbsolutePath(value, value, flavor);
+  }
+}
+
+/** Create a workspace whose roots are canonical real paths. */
+export async function createResolvedWorkspace(init: WorkspaceInit): Promise<Workspace> {
+  const base = createWorkspace(init);
+  const [projectRoot, tmpDir] = await Promise.all([
+    resolveExistingPath(base.projectRoot, base.flavor),
+    resolveExistingPath(base.tmpDir, base.flavor),
+  ]);
+  // Keep cwd lexical so relative-agent-path semantics match pi's file tools.
+  return createWorkspace({ projectRoot, cwd: base.cwd, tmpDir, flavor: base.flavor });
 }
 
 /** Hardcoded writable roots: the project root and the OS temp directory. */

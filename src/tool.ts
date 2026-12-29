@@ -11,7 +11,7 @@ import {
   type EditPermissionsResult,
   type RemovePathOutcome,
 } from "./edit-permissions.ts";
-import { createWorkspace } from "./workspace.ts";
+import { createResolvedWorkspace } from "./workspace.ts";
 
 export const EDIT_PERMISSIONS_TOOL_NAME = "edit_permissions";
 
@@ -104,7 +104,7 @@ export function createEditPermissionsTool() {
     parameters: editPermissionsSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const workspace = createWorkspace({ projectRoot: ctx.cwd, tmpDir: os.tmpdir() });
+      const workspace = await createResolvedWorkspace({ projectRoot: ctx.cwd, tmpDir: os.tmpdir() });
       const result = await editPermissions({
         workspace,
         paths: params.paths,

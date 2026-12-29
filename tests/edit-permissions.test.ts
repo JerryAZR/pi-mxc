@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import type { ApprovalDecision, ApprovalRequest } from "../src/approval.ts";
 import { getConfigPath, loadConfig, saveConfig } from "../src/config.ts";
 import {
@@ -247,6 +248,66 @@ test("add rejects the protected config path without prompting", async () => {
     assert.equal(result.outcomes[0]!.status, "rejected");
     assert.match(result.outcomes[0]!.reason ?? "", /managed by the edit_permissions tool/);
     assert.equal(fs.existsSync(configPath), false);
+  });
+});
+
+test("add resolves symlinks and file URLs to real paths", async () => {
+  await withEnv(async (env) => {
+    const realDir = path.join(env.outside, "real");
+    const link = path.join(env.outside, "link");
+    const realFile = path.join(env.other, "file.txt");
+    fs.mkdirSync(realDir);
+    fs.writeFileSync(realFile, "x");
+    fs.symlinkSync(realDir, link, process.platform === "win32" ? "junction" : "dir");
+    const realDirPath = fs.realpathSync(realDir);
+    const realFilePath = fs.realpathSync(realFile);
+    const requests: ApprovalRequest[] = [];
+
+    const result = await runAdd(env, [link, pathToFileURL(realFile).href], {
+      confirm: async (request) => {
+        requests.push(request);
+        return { approved: true };
+      },
+    });
+
+    assert.equal(requests.length, 1);
+    assert.match(requests[0]!.message, new RegExp(realDirPath.replace(/\\/g, "\\\\")));
+    assert.match(requests[0]!.message, new RegExp(realFilePath.replace(/\\/g, "\\\\")));
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
+    assert.deepEqual(
+      result.outcomes.map((outcome) => [outcome.path, outcome.status]),
+      [
+        [realDirPath, "added"],
+        [realFilePath, "added"],
+      ],
+    );
+    assert.deepEqual(result.whitelist, [realDirPath, realFilePath]);
+  });
+});
+
+test("add rejects dangling symlinks without prompting", async () => {
+  await withEnv(async (env) => {
+    const link = path.join(env.outside, "dangling");
+    fs.symlinkSync(
+      path.join(env.outside, "missing-target"),
+      link,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    let prompts = 0;
+    const result = await runAdd(env, [link], {
+      confirm: async () => {
+        prompts += 1;
+        return { approved: true };
+      },
+    });
+
+    assert.equal(prompts, 0);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
+    assert.equal(result.outcomes[0]!.status, "rejected");
+    assert.match(result.outcomes[0]!.reason ?? "", /symlink/i);
+    assert.deepEqual(result.whitelist, []);
   });
 });
 

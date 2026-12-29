@@ -1,13 +1,10 @@
 import { isConfigPath, loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
 import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
+import { resolveAgentPath } from "./path-resolver.ts";
 import { validateWritableTarget } from "./path-validation.ts";
 import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
 import { errorMessage } from "./util.ts";
-import {
-  checkWritablePath,
-  resolveWorkspacePath,
-  type Workspace,
-} from "./workspace.ts";
+import { checkWritablePath, type Workspace } from "./workspace.ts";
 
 export const EDIT_PERMISSIONS_ACTIONS = ["add", "remove"] as const;
 export type EditPermissionsAction = (typeof EDIT_PERMISSIONS_ACTIONS)[number];
@@ -72,7 +69,10 @@ interface Candidate {
   missing: boolean;
 }
 
-function prepareInputs(workspace: Workspace, paths: readonly string[]): PreparedInput[] {
+async function prepareInputs(
+  workspace: Workspace,
+  paths: readonly string[],
+): Promise<PreparedInput[]> {
   const prepared: PreparedInput[] = [];
   const seen = new Set<string>();
 
@@ -84,7 +84,10 @@ function prepareInputs(workspace: Workspace, paths: readonly string[]): Prepared
 
     let normalized: string;
     try {
-      normalized = resolveWorkspacePath(workspace, raw);
+      normalized = await resolveAgentPath(raw, workspace.cwd, {
+        flavor: workspace.flavor,
+        tmpDir: workspace.tmpDir,
+      });
     } catch (error) {
       prepared.push({ raw, error: `Invalid path: ${errorMessage(error)}` });
       continue;
@@ -303,7 +306,7 @@ async function removePaths(
 }
 
 export async function editPermissions(params: EditPermissionsParams): Promise<EditPermissionsResult> {
-  const prepared = prepareInputs(params.workspace, params.paths);
+  const prepared = await prepareInputs(params.workspace, params.paths);
   return params.action === "add"
     ? addPaths(params, prepared)
     : removePaths(params, prepared);

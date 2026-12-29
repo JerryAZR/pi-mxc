@@ -21,6 +21,10 @@ function isNotFoundError(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
+export function isWindowsTempShellPath(input: string): boolean {
+  return input === "/tmp" || input.startsWith("/tmp/");
+}
+
 /** Match pi's file-tool handling of Git Bash/MSYS/Cygwin drive paths and `/tmp`. */
 function normalizeWindowsShellPath(
   filePath: string,

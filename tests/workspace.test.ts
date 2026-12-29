@@ -6,7 +6,6 @@ import {
   defaultWritableRoots,
   effectiveWritableRoots,
   findCoveringWritableRoot,
-  resolveWorkspacePath,
 } from "../src/workspace.ts";
 
 test("createWorkspace normalizes paths and defaults cwd to projectRoot", () => {
@@ -31,8 +30,6 @@ test("createWorkspace can use a distinct cwd", () => {
     flavor: "windows",
   });
   assert.equal(workspace.cwd, "D:\\Work\\proj\\sub");
-  assert.equal(resolveWorkspacePath(workspace, "..\\shared"), "D:\\Work\\proj\\shared");
-  assert.equal(resolveWorkspacePath(workspace, "D:/Other/"), "D:\\Other");
 });
 
 test("default and effective writable roots dedupe by workspace flavor", () => {
