@@ -3,12 +3,15 @@ import { access as fsAccess, constants as fsConstants } from "node:fs/promises";
 import os from "node:os";
 import { win32 } from "node:path";
 import {
+  createLocalPowerShellOperations,
   getPowerShellConfig,
   type PowerShellOperations,
   type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
+import type { ContainerRequest } from "@microsoft/mxc-sdk/v1";
 import { ensureConfigDirectory, loadConfig } from "./config.ts";
 import { compilePolicy, cleanEnvironment } from "./policy.ts";
+import { errorMessage } from "./util.ts";
 import { createResolvedWorkspace } from "./workspace.ts";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -25,9 +28,23 @@ const WINDOWS_POWERSHELL_EXIT_SUFFIX =
 let cachedPowerShellConfig: ShellConfig | undefined;
 let cachedSpawn: Promise<typeof import("@microsoft/mxc-sdk/v1").spawn> | undefined;
 
+type SpawnFunction = (request: ContainerRequest) => Promise<{
+  standardOutput: NodeJS.ReadableStream | null;
+  standardError: NodeJS.ReadableStream | null;
+  wait(): Promise<{ exitCode: number; timedOut: boolean }>;
+  kill(): void;
+  dispose(): void;
+}>;
+
 function loadSpawn(): Promise<typeof import("@microsoft/mxc-sdk/v1").spawn> {
   cachedSpawn ??= import("@microsoft/mxc-sdk/v1").then((module) => module.spawn);
   return cachedSpawn;
+}
+
+export interface MxcPowerShellOperationsOptions {
+  onStatus?: (message: string | undefined) => void;
+  localOperations?: PowerShellOperations;
+  spawn?: SpawnFunction;
 }
 
 function resolvePowerShellConfig(): ShellConfig {
@@ -147,7 +164,12 @@ function streamDone(
  * reloaded from `.pi/mxc-config.toml` for every command so permission changes
  * take effect without restarting the session.
  */
-export function createMxcPowerShellOperations(): PowerShellOperations {
+export function createMxcPowerShellOperations(
+  options: MxcPowerShellOperationsOptions = {},
+): PowerShellOperations {
+  const reportStatus = options.onStatus;
+  const localOperations = options.localOperations ?? createLocalPowerShellOperations();
+
   return {
     async exec(command, cwd, { onData, signal, timeout, env }) {
       if (signal?.aborted) throw new Error("aborted");
@@ -169,7 +191,14 @@ export function createMxcPowerShellOperations(): PowerShellOperations {
         projectRoot: cwd,
         tmpDir: os.tmpdir(),
       });
-      await ensureConfigDirectory(workspace);
+      let configWarning: string | undefined;
+      try {
+        await ensureConfigDirectory(workspace);
+      } catch (error) {
+        configWarning = `MXC config file is not write-protected (${errorMessage(error)})`;
+        reportStatus?.(configWarning);
+      }
+
       const loaded = await loadConfig(workspace);
       const whitelist = loaded.ok ? loaded.config.whitelist : [];
 
@@ -181,8 +210,18 @@ export function createMxcPowerShellOperations(): PowerShellOperations {
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
 
-      const spawn = await loadSpawn();
-      const proc = await spawn(request);
+      let proc: Awaited<ReturnType<SpawnFunction>>;
+      try {
+        const spawn = options.spawn ?? (await loadSpawn());
+        proc = await spawn(request);
+      } catch (error) {
+        reportStatus?.(
+          `MXC shell sandbox unavailable (${errorMessage(error)}); PowerShell is unsandboxed`,
+        );
+        return localOperations.exec(command, cwd, { onData, signal, timeout, env });
+      }
+      if (configWarning === undefined) reportStatus?.(undefined);
+
       const outputDone = Promise.all([
         streamDone(proc.standardOutput, onData),
         streamDone(proc.standardError, onData),
@@ -209,6 +248,16 @@ export function createMxcPowerShellOperations(): PowerShellOperations {
           throw new Error(`timeout:${timeout ?? 0}`);
         }
         return { exitCode: waitResult.exitCode };
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            (error.message === "aborted" || error.message.startsWith("timeout:"))
+          )
+        ) {
+          reportStatus?.(`MXC shell error (${errorMessage(error)})`);
+        }
+        throw error;
       } finally {
         signal?.removeEventListener("abort", onAbort);
         proc.dispose();

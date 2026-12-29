@@ -96,6 +96,12 @@ test("session_start registers sandboxed powershell and disables bash on supporte
   assert.equal(fake.tools.length, 1);
   assert.equal(fake.tools[0].name, "powershell");
   assert.equal(fake.tools[0].defaultActive, false);
+  assert.equal(
+    fake.tools[0].description,
+    "Execute a PowerShell command in the current working directory.",
+  );
+  assert.equal(fake.tools[0].promptGuidelines, undefined);
+  assert.equal(fake.tools[0].promptSnippet, "Execute PowerShell commands");
   assert.deepEqual(fake.getActive(), ["read", "edit", "write", "powershell"]);
   assert.deepEqual(statuses, [[PI_MXC_STATUS_KEY, undefined]]);
 });

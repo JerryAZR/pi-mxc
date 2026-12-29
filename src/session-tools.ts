@@ -1,6 +1,7 @@
 import {
   createPowerShellToolDefinition,
   type ExtensionAPI,
+  type ExtensionContext,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createMxcPowerShellOperations } from "./shell-operations.ts";
@@ -31,12 +32,20 @@ export function registerSessionTools(
 ): void {
   const platform = dependencies.platform ?? process.platform;
   const detectSupport = dependencies.detectSupport ?? detectMxcSupport;
+  let statusContext: ExtensionContext | undefined;
   const createOperations =
-    dependencies.createPowerShellOperations ?? createMxcPowerShellOperations;
+    dependencies.createPowerShellOperations ??
+    (() =>
+      createMxcPowerShellOperations({
+        onStatus: (message) => {
+          statusContext?.ui.setStatus(PI_MXC_STATUS_KEY, message);
+        },
+      }));
 
   let powerShellRegistered = false;
 
   pi.on("session_start", async (_event, ctx) => {
+    statusContext = ctx;
     if (platform !== "win32") {
       ctx.ui.setStatus(
         PI_MXC_STATUS_KEY,
@@ -57,8 +66,13 @@ export function registerSessionTools(
 
     if (!powerShellRegistered) {
       const operations = await createOperations();
-      const definition = createPowerShellToolDefinition(ctx.cwd, { operations });
-      pi.registerTool({ ...definition, defaultActive: false });
+      const { promptGuidelines: _promptGuidelines, ...definition } =
+        createPowerShellToolDefinition(ctx.cwd, { operations });
+      pi.registerTool({
+        ...definition,
+        description: "Execute a PowerShell command in the current working directory.",
+        defaultActive: false,
+      });
       powerShellRegistered = true;
     }
 

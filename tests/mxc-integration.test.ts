@@ -37,10 +37,13 @@ async function runPowerShell(
     env?: NodeJS.ProcessEnv;
     timeout?: number;
     signal?: AbortSignal;
+    onStatus?: (message: string | undefined) => void;
   } = {},
 ): Promise<{ exitCode: number | null; output: string }> {
   const chunks: Buffer[] = [];
-  const operations = createMxcPowerShellOperations();
+  const operations = createMxcPowerShellOperations(
+    options.onStatus !== undefined ? { onStatus: options.onStatus } : {},
+  );
   const result = await operations.exec(script, project, {
     onData: (data) => chunks.push(data),
     env: options.env ?? process.env,
@@ -256,14 +259,58 @@ test(
 );
 
 test(
-  "PowerShell operations refuse to run when the config directory is not a directory",
+  "PowerShell operations keep running when config protection is unavailable and report status",
   { skip: integrationSkip },
   async () => {
     await withTempDir(async (project) => {
       await fs.writeFile(path.join(project, ".pi"), "not a directory", "utf8");
-      await assert.rejects(
-        runPowerShell(project, "Write-Output never"),
-        /Cannot create config directory/,
+      const statuses: Array<string | undefined> = [];
+      const result = await runPowerShell(project, "Write-Output 'STILL_RUNS'", {
+        onStatus: (message) => statuses.push(message),
+      });
+      assert.equal(result.exitCode, 0);
+      assert.match(result.output, /STILL_RUNS/);
+      assert.ok(
+        statuses.some(
+          (message) => message?.includes("config file is not write-protected") ?? false,
+        ),
+      );
+    });
+  },
+);
+
+test(
+  "PowerShell operations fall back to local PowerShell when MXC cannot launch and report status",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await withTempDir(async (project) => {
+      const statuses: Array<string | undefined> = [];
+      let localCalls = 0;
+      const output: Buffer[] = [];
+      const operations = createMxcPowerShellOperations({
+        onStatus: (message) => statuses.push(message),
+        spawn: async () => {
+          throw new Error("mxc boom");
+        },
+        localOperations: {
+          exec: async (command, _cwd, options) => {
+            localCalls += 1;
+            options.onData(Buffer.from(`local:${command}`));
+            return { exitCode: 7 };
+          },
+        },
+      });
+      const result = await operations.exec("Get-ChildItem", project, {
+        onData: (data) => output.push(data),
+        env: process.env,
+      });
+      assert.equal(localCalls, 1);
+      assert.equal(result.exitCode, 7);
+      assert.equal(Buffer.concat(output).toString("utf8"), "local:Get-ChildItem");
+      assert.ok(
+        statuses.some((message) =>
+          message?.includes("PowerShell is unsandboxed") && message.includes("mxc boom"),
+        ),
       );
     });
   },
