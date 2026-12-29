@@ -6,7 +6,12 @@ export interface ApprovalRequest {
   message: string;
 }
 
-export type ApprovalFn = (request: ApprovalRequest) => Promise<boolean>;
+export interface ApprovalDecision {
+  approved: boolean;
+  note?: string;
+}
+
+export type ApprovalFn = (request: ApprovalRequest) => Promise<ApprovalDecision>;
 
 type ApprovalContext = Pick<ExtensionContext, "hasUI" | "mode" | "ui">;
 
@@ -27,10 +32,15 @@ export function createApprovalFn(
 
   return async (request) => {
     const result = await select(ctx.ui, request.title, APPROVAL_ITEMS, {
+      annotate: true,
       body: new AnsiLines({ lines: () => request.message.split("\n") }),
       initialValue: "deny",
       ...(signal !== undefined ? { signal } : {}),
     });
-    return result.kind === "choice" && result.value === "allow";
+    if (result.kind !== "choice") return { approved: false };
+    return {
+      approved: result.value === "allow",
+      ...(result.annotation !== undefined ? { note: result.annotation } : {}),
+    };
   };
 }

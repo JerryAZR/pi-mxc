@@ -82,6 +82,10 @@ function formatResult(result: EditPermissionsResult): string {
     }
   }
 
+  if (result.action === "add" && result.approvalNote !== undefined) {
+    lines.push(`User note: ${result.approvalNote}`);
+  }
+
   lines.push("Effective whitelist:");
   if (result.whitelist.length === 0) {
     lines.push("  (none)");

@@ -34,6 +34,7 @@ export type EditPermissionsResult =
       action: "add";
       configPath: string;
       whitelist: string[];
+      approvalNote?: string;
       outcomes: AddPathOutcome[];
     }
   | {
@@ -174,6 +175,7 @@ async function addPaths(
   }
 
   let approved = false;
+  let approvalNote: string | undefined;
   let denyReason: string;
 
   if (params.signal?.aborted) {
@@ -186,7 +188,9 @@ async function addPaths(
       message: approvalMessage(candidates, params.reason),
     };
     try {
-      approved = await params.confirmApproval(request);
+      const decision = await params.confirmApproval(request);
+      approved = decision.approved;
+      approvalNote = decision.note;
       denyReason = "User denied permission";
     } catch (error) {
       denyReason = `Approval failed: ${errorMessage(error)}`;
@@ -206,6 +210,7 @@ async function addPaths(
       action: "add",
       configPath: loaded.path,
       whitelist: loaded.config.whitelist,
+      ...(approvalNote !== undefined ? { approvalNote } : {}),
       outcomes: settledOutcomes(outcomes),
     };
   }
@@ -226,6 +231,7 @@ async function addPaths(
     action: "add",
     configPath: updated.path,
     whitelist: updated.config.whitelist,
+    ...(approvalNote !== undefined ? { approvalNote } : {}),
     outcomes: settledOutcomes(outcomes),
   };
 }

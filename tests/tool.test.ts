@@ -31,6 +31,7 @@ function fakeContext(
     hasUI?: boolean;
     mode?: "tui" | "rpc" | "print" | "json";
     choice?: Choice;
+    note?: string;
   } = {},
 ) {
   let customCalls = 0;
@@ -42,8 +43,14 @@ function fakeContext(
       async custom() {
         customCalls += 1;
         const choice = options.choice ?? "allow";
-        if (choice === "allow") return { kind: "choice", value: "allow", index: 0 };
-        if (choice === "deny") return { kind: "choice", value: "deny", index: 1 };
+        if (choice === "allow" || choice === "deny") {
+          return {
+            kind: "choice",
+            value: choice,
+            index: choice === "allow" ? 0 : 1,
+            ...(options.note !== undefined ? { annotation: options.note } : {}),
+          };
+        }
         return { kind: "cancel" };
       },
     },
@@ -77,7 +84,10 @@ test("tool add approval persists and returns added outcome", async () => {
   try {
     const projectRoot = path.join(base, "project");
     const outside = path.join(base, "outside");
-    const { ctx, prompts } = fakeContext(projectRoot, { choice: "allow" });
+    const { ctx, prompts } = fakeContext(projectRoot, {
+      choice: "allow",
+      note: "just for the build directory",
+    });
     const tool = createEditPermissionsTool();
 
     const result = await execute(tool, ctx, {
@@ -92,8 +102,10 @@ test("tool add approval persists and returns added outcome", async () => {
     assert.equal(details.ok, true);
     if (!details.ok || details.action !== "add") return;
     assert.equal(details.outcomes[0]!.status, "added");
+    assert.equal(details.approvalNote, "just for the build directory");
     assert.deepEqual(details.whitelist, [outside]);
     assert.match(textOf(result), /added/);
+    assert.match(textOf(result), /User note: just for the build directory/);
     assert.match(textOf(result), /Effective whitelist/);
 
     const loaded = await loadConfig(workspaceFor(projectRoot));

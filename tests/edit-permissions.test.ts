@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import type { ApprovalRequest } from "../src/approval.ts";
+import type { ApprovalDecision, ApprovalRequest } from "../src/approval.ts";
 import { getConfigPath, loadConfig, saveConfig } from "../src/config.ts";
 import {
   editPermissions,
@@ -57,7 +57,7 @@ function runAdd(
   options: {
     reason?: string;
     workspace?: Workspace;
-    confirm?: (request: ApprovalRequest) => Promise<boolean>;
+    confirm?: (request: ApprovalRequest) => Promise<ApprovalDecision>;
     signal?: AbortSignal;
   } = {},
 ): Promise<EditPermissionsResult> {
@@ -90,7 +90,7 @@ test("add prompts once, persists on approval, and returns effective whitelist", 
       reason: "shared build output",
       confirm: async (request) => {
         requests.push(request);
-        return true;
+        return { approved: true };
       },
     });
 
@@ -112,9 +112,30 @@ test("add prompts once, persists on approval, and returns effective whitelist", 
   });
 });
 
+test("approval note is preserved on approved and denied results", async () => {
+  await withEnv(async (env) => {
+    const approved = await runAdd(env, [env.outside], {
+      confirm: async () => ({ approved: true, note: "only for this build" }),
+    });
+    assert.equal(approved.ok, true);
+    if (!approved.ok || approved.action !== "add") return;
+    assert.equal(approved.approvalNote, "only for this build");
+    assert.equal(approved.outcomes[0]!.status, "added");
+
+    const denied = await runAdd(env, [env.other], {
+      confirm: async () => ({ approved: false, note: "use the temp dir instead" }),
+    });
+    assert.equal(denied.ok, true);
+    if (!denied.ok || denied.action !== "add") return;
+    assert.equal(denied.approvalNote, "use the temp dir instead");
+    assert.equal(denied.outcomes[0]!.status, "denied");
+    assert.deepEqual(denied.whitelist, [env.outside]);
+  });
+});
+
 test("add denied by user does not write config", async () => {
   await withEnv(async (env) => {
-    const result = await runAdd(env, [env.outside], { confirm: async () => false });
+    const result = await runAdd(env, [env.outside], { confirm: async () => ({ approved: false }) });
     assert.equal(result.ok, true);
     if (!result.ok || result.action !== "add") return;
     assert.equal(result.outcomes[0]!.status, "denied");
@@ -146,7 +167,7 @@ test("already writable defaults and whitelist entries are no-ops with no prompt"
     const result = await runAdd(env, [projectSub, tempSub, env.outside, nested], {
       confirm: async () => {
         prompts += 1;
-        return true;
+        return { approved: true };
       },
     });
 
@@ -170,7 +191,7 @@ test("add rejects existing files and non-directory paths without prompting", asy
     const result = await runAdd(env, [file], {
       confirm: async () => {
         prompts += 1;
-        return true;
+        return { approved: true };
       },
     });
     assert.equal(prompts, 0);
@@ -189,7 +210,7 @@ test("add allows a nonexistent directory when its immediate parent exists", asyn
     const result = await runAdd(env, [missing], {
       confirm: async (request) => {
         requests.push(request);
-        return true;
+        return { approved: true };
       },
     });
 
@@ -209,7 +230,7 @@ test("add rejects a nonexistent directory when ancestor directories are missing"
     const result = await runAdd(env, [deep], {
       confirm: async () => {
         prompts += 1;
-        return true;
+        return { approved: true };
       },
     });
 
@@ -236,7 +257,7 @@ test("mixed add preserves input order and only prompts for candidates", async ()
     const result = await runAdd(env, [projectSub, env.outside, file], {
       confirm: async (request) => {
         requests.push(request);
-        return true;
+        return { approved: true };
       },
     });
 
@@ -255,7 +276,7 @@ test("mixed add preserves input order and only prompts for candidates", async ()
 test("duplicate input paths produce one outcome", async () => {
   await withEnv(async (env) => {
     const result = await runAdd(env, [env.outside, env.outside], {
-      confirm: async () => true,
+      confirm: async () => ({ approved: true }),
     });
     assert.equal(result.ok, true);
     if (!result.ok || result.action !== "add") return;
@@ -281,7 +302,7 @@ test("relative input paths resolve against cwd and are stored absolute", async (
       workspace,
       confirm: async (request) => {
         requests.push(request);
-        return true;
+        return { approved: true };
       },
     });
 
@@ -309,7 +330,7 @@ test("aborted add is denied without prompting", async () => {
       signal: controller.signal,
       confirm: async () => {
         prompts += 1;
-        return true;
+        return { approved: true };
       },
     });
     assert.equal(prompts, 0);
@@ -373,7 +394,7 @@ test("invalid config blocks add and remove without overwriting the file", async 
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
 
-    const addResult = await runAdd(env, [env.outside], { confirm: async () => true });
+    const addResult = await runAdd(env, [env.outside], { confirm: async () => ({ approved: true }) });
     assert.equal(addResult.ok, false);
     if (addResult.ok) return;
     assert.equal(addResult.issues[0]!.code, "parse_error");
@@ -389,7 +410,7 @@ test("invalid config blocks add and remove without overwriting the file", async 
 
 test("empty path list is a no-op", async () => {
   await withEnv(async (env) => {
-    const result = await runAdd(env, [], { confirm: async () => true });
+    const result = await runAdd(env, [], { confirm: async () => ({ approved: true }) });
     assert.equal(result.ok, true);
     if (!result.ok || result.action !== "add") return;
     assert.deepEqual(result.outcomes, []);

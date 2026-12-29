@@ -9,6 +9,7 @@ function fakeContext(options: {
   hasUI?: boolean;
   mode?: "tui" | "rpc" | "print" | "json";
   choice?: Choice;
+  note?: string;
 } = {}) {
   let customCalls = 0;
   const ctx = {
@@ -18,8 +19,14 @@ function fakeContext(options: {
       async custom() {
         customCalls += 1;
         const choice = options.choice ?? "allow";
-        if (choice === "allow") return { kind: "choice", value: "allow", index: 0 };
-        if (choice === "deny") return { kind: "choice", value: "deny", index: 1 };
+        if (choice === "allow" || choice === "deny") {
+          return {
+            kind: "choice",
+            value: choice,
+            index: choice === "allow" ? 0 : 1,
+            ...(options.note !== undefined ? { annotation: options.note } : {}),
+          };
+        }
         return { kind: "cancel" };
       },
     },
@@ -34,23 +41,32 @@ test("approval is unavailable outside TUI mode or without UI", () => {
   assert.equal(createApprovalFn(fakeContext({ hasUI: false }).ctx), undefined);
 });
 
-test("approval maps select outcomes to booleans", async () => {
-  const allow = createApprovalFn(fakeContext({ choice: "allow" }).ctx);
+test("approval maps select outcomes to decisions", async () => {
+  const allow = createApprovalFn(fakeContext({ choice: "allow", note: "just this once" }).ctx);
   assert.ok(allow);
-  assert.equal(await allow({ title: "Allow?", message: "details" }), true);
+  assert.deepEqual(await allow({ title: "Allow?", message: "details" }), {
+    approved: true,
+    note: "just this once",
+  });
 
-  const deny = createApprovalFn(fakeContext({ choice: "deny" }).ctx);
+  const deny = createApprovalFn(fakeContext({ choice: "deny", note: "not now" }).ctx);
   assert.ok(deny);
-  assert.equal(await deny({ title: "Allow?", message: "details" }), false);
+  assert.deepEqual(await deny({ title: "Allow?", message: "details" }), {
+    approved: false,
+    note: "not now",
+  });
 
   const cancel = createApprovalFn(fakeContext({ choice: "cancel" }).ctx);
   assert.ok(cancel);
-  assert.equal(await cancel({ title: "Allow?", message: "details" }), false);
+  assert.deepEqual(await cancel({ title: "Allow?", message: "details" }), {
+    approved: false,
+  });
 });
 
-test("approval renders the custom message and choices in the dialog", async () => {
+test("approval renders the custom message, choices, and Tab note input", async () => {
   initTheme("dark", false);
-  let rendered = "";
+  let initialRender = "";
+  let annotateRender = "";
   const ctx = {
     hasUI: true,
     mode: "tui",
@@ -62,10 +78,20 @@ test("approval renders the custom message and choices in the dialog", async () =
             fg: (_color: string, text: string) => text,
             bold: (text: string) => text,
           };
-          const keybindings = { matches: () => false };
+          const keybindings = {
+            matches: (data: string, action: string) =>
+              action === "tui.input.tab" && data === "\t",
+          };
           const dialog = factory(tui, theme, keybindings, resolve);
-          rendered = dialog.render(80).join("\n");
-          resolve({ kind: "choice", value: "deny", index: 1 });
+          initialRender = dialog.render(80).join("\n");
+          dialog.handleInput("\t");
+          annotateRender = dialog.render(80).join("\n");
+          resolve({
+            kind: "choice",
+            value: "deny",
+            index: 1,
+            annotation: "keep the current path",
+          });
         });
       },
     },
@@ -76,12 +102,15 @@ test("approval renders the custom message and choices in the dialog", async () =
     title: "Allow write access?",
     message: "first line\nsecond line",
   });
-  assert.equal(result, false);
-  assert.match(rendered, /Allow write access/);
-  assert.match(rendered, /first line/);
-  assert.match(rendered, /second line/);
-  assert.match(rendered, /Allow/);
-  assert.match(rendered, /Deny/);
+  assert.deepEqual(result, { approved: false, note: "keep the current path" });
+
+  assert.match(initialRender, /Allow write access/);
+  assert.match(initialRender, /first line/);
+  assert.match(initialRender, /second line/);
+  assert.match(initialRender, /Allow/);
+  assert.match(initialRender, /Deny/);
+  assert.match(initialRender, /note/i);
+  assert.match(annotateRender, /note on/);
 });
 
 test("aborted signal fails closed without opening the dialog", async () => {
@@ -90,6 +119,8 @@ test("aborted signal fails closed without opening the dialog", async () => {
   const { ctx, calls } = fakeContext({ choice: "allow" });
   const approve = createApprovalFn(ctx, controller.signal);
   assert.ok(approve);
-  assert.equal(await approve({ title: "Allow?", message: "details" }), false);
+  assert.deepEqual(await approve({ title: "Allow?", message: "details" }), {
+    approved: false,
+  });
   assert.equal(calls(), 0);
 });
