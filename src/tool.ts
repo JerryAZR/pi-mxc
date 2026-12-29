@@ -99,7 +99,7 @@ export function createEditPermissionsTool() {
     name: EDIT_PERMISSIONS_TOOL_NAME,
     label: "Edit permissions",
     description:
-      "Request write access to files or directories outside the current working directory and temp directory, using the narrowest path needed. Adding prompts the user for approval; removing does not.",
+      "Request write access to files or directories outside the current working directory and temp directory. Choose the appropriate scope; adding prompts the user for approval; removing does not.",
     promptSnippet: "Request write access to files or directories outside cwd and temp directory",
     parameters: editPermissionsSchema,
     executionMode: "sequential",
