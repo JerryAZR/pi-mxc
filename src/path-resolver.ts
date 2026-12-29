@@ -13,6 +13,7 @@ import { errorMessage } from "./util.ts";
 export interface ResolveAgentPathOptions {
   flavor?: PathFlavor;
   homeDir?: string;
+  tmpDir?: string;
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -20,8 +21,14 @@ function isNotFoundError(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** Match pi's file-tool handling of Git Bash/MSYS/Cygwin drive paths. */
-function normalizeWindowsShellPath(filePath: string): string {
+/** Match pi's file-tool handling of Git Bash/MSYS/Cygwin drive paths and `/tmp`. */
+function normalizeWindowsShellPath(
+  filePath: string,
+  tmpDir: string,
+  pathApi: ReturnType<typeof pathForFlavor>,
+): string {
+  if (filePath === "/tmp") return tmpDir;
+  if (filePath.startsWith("/tmp/")) return pathApi.join(tmpDir, filePath.slice("/tmp/".length));
   if (!filePath.startsWith("/") || filePath.startsWith("//") || filePath.includes("\\")) {
     return filePath;
   }
@@ -44,7 +51,9 @@ export function normalizeAgentPath(
   const pathApi = pathForFlavor(flavor);
   let normalized = input;
 
-  if (flavor === "windows") normalized = normalizeWindowsShellPath(normalized);
+  if (flavor === "windows") {
+    normalized = normalizeWindowsShellPath(normalized, options.tmpDir ?? os.tmpdir(), pathApi);
+  }
 
   const homeDir = options.homeDir ?? os.homedir();
   if (normalized === "~") {

@@ -80,6 +80,24 @@ test("translates Windows shell drive paths", () => {
   );
 });
 
+test("maps Git Bash /tmp paths to the configured temp directory on Windows", () => {
+  const tmpDir = "C:\\Users\\me\\AppData\\Local\\Temp";
+  const options = { flavor: "windows" as const, tmpDir };
+  assert.equal(normalizeAgentPath("/tmp", "C:\\Work", options), tmpDir);
+  assert.equal(
+    normalizeAgentPath("/tmp/work/file.txt", "C:\\Work", options),
+    "C:\\Users\\me\\AppData\\Local\\Temp\\work\\file.txt",
+  );
+  assert.equal(
+    normalizeAgentPath("/tmpfoo/file.txt", "C:\\Work", options),
+    "C:\\tmpfoo\\file.txt",
+  );
+  assert.equal(
+    normalizeAgentPath("/tmp/file.txt", "C:\\Work", { flavor: "posix" }),
+    "/tmp/file.txt",
+  );
+});
+
 test("converts file URLs and strips trailing separators", () => {
   const target = path.resolve(os.tmpdir(), "pi-mxc file.txt");
   assert.equal(
@@ -166,6 +184,15 @@ test("resolved real paths are consistent with checkWritablePath", async () => {
     assert.deepEqual(checkWritablePath(workspace, [], insideTarget), {
       allowed: true,
       coveredBy: project,
+    });
+
+    const tempTarget = await resolveAgentPath("/tmp/new.txt", project, {
+      flavor: currentPathFlavor(),
+      tmpDir: tmp,
+    });
+    assert.deepEqual(checkWritablePath(workspace, [], tempTarget), {
+      allowed: true,
+      coveredBy: tmp,
     });
 
     const escapedTarget = await resolveAgentPath(path.join(escape, "new.txt"), project);
