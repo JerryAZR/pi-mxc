@@ -21,4 +21,5 @@ test("extension registers the edit_permissions tool and write/edit guard", () =>
   assert.equal(registered.length, 1);
   assert.equal((registered[0] as { name?: string }).name, "edit_permissions");
   assert.equal(handlers.get("tool_call")?.length, 1);
+  assert.equal(handlers.get("session_start")?.length, 1);
 });

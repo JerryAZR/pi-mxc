@@ -1,0 +1,316 @@
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { getPlatformSupport, run } from "@microsoft/mxc-sdk/v1";
+import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
+import { serializeConfig } from "../src/config.ts";
+import { compilePolicy } from "../src/policy.ts";
+import {
+  buildPowerShellCommand,
+  createMxcPowerShellOperations,
+} from "../src/shell-operations.ts";
+import { createResolvedWorkspace } from "../src/workspace.ts";
+import { withTempDir } from "./helpers.ts";
+
+function mxcAvailable(): boolean {
+  if (process.platform !== "win32") return false;
+  try {
+    const support = getPlatformSupport();
+    return support.isSupported && support.availableMethods.includes("processcontainer");
+  } catch {
+    return false;
+  }
+}
+
+const integrationSkip = !mxcAvailable();
+
+function psLiteral(value: string): string {
+  return value.replaceAll("'", "''");
+}
+
+async function runPowerShell(
+  project: string,
+  script: string,
+  options: {
+    env?: NodeJS.ProcessEnv;
+    timeout?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<{ exitCode: number | null; output: string }> {
+  const chunks: Buffer[] = [];
+  const operations = createMxcPowerShellOperations();
+  const result = await operations.exec(script, project, {
+    onData: (data) => chunks.push(data),
+    env: options.env ?? process.env,
+    ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+  });
+  return { exitCode: result.exitCode, output: Buffer.concat(chunks).toString("utf8") };
+}
+
+async function runInPolicy(
+  project: string,
+  tmpDir: string,
+  whitelist: string[],
+  script: string,
+): Promise<{ exitCode: number | null; output: string }> {
+  const workspace = await createResolvedWorkspace({
+    projectRoot: project,
+    tmpDir,
+  });
+  const request = compilePolicy({
+    workspace,
+    whitelist,
+    command: buildPowerShellCommand(script, getPowerShellConfig()),
+    environment: process.env,
+    timeoutMs: 15_000,
+  });
+  const result = await run(request);
+  return {
+    exitCode: result.exitCode,
+    output: `${result.stdout}${result.stderr}`,
+  };
+}
+
+test(
+  "PowerShell operations stream output, pass env, preserve quoting, and exit codes",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(async (project) => {
+      const script = [
+        '$text = "line1" + [Environment]::NewLine + "quote:""hi"" backslash:C:\\Temp\\folder\\"',
+        "Write-Output $text",
+        'Write-Output "env:$env:PI_MXC_TEST"',
+        '[Console]::Error.WriteLine("stderr-line")',
+        "exit 3",
+      ].join("\n");
+      const result = await runPowerShell(project, script, {
+        env: { ...process.env, PI_MXC_TEST: "env-ok" },
+      });
+      assert.equal(result.exitCode, 3);
+      assert.match(result.output, /line1/);
+      assert.ok(
+        result.output.includes('quote:"hi" backslash:C:\\Temp\\folder\\'),
+        result.output,
+      );
+      assert.match(result.output, /env:env-ok/);
+      assert.match(result.output, /stderr-line/);
+
+      const errorResult = await runPowerShell(project, 'Write-Error "boom"');
+      assert.equal(errorResult.exitCode, 1);
+    });
+  },
+);
+
+test(
+  "PowerShell operations enforce writable policy, protect config, and reload whitelist",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(
+      async (base) => {
+        const project = path.join(base, "project");
+        const outsideDir = path.join(base, "outside");
+        const outsideFile = path.join(outsideDir, "outside.txt");
+        await fs.mkdir(project);
+        await fs.mkdir(outsideDir);
+
+        const script = [
+          "New-Item -ItemType Directory -Force -Path '.pi' | Out-Null",
+          "function TryWrite($path, $label) {",
+          "  try { Set-Content -LiteralPath $path -Value $label -ErrorAction Stop; Write-Output ($label + ':OK') }",
+          "  catch { Write-Output ($label + ':DENIED') }",
+          "}",
+          "TryWrite 'project.txt' 'PROJECT'",
+          "TryWrite '.pi\\mxc-config.toml' 'CONFIG'",
+          "TryWrite '.pi\\other.toml' 'SIBLING'",
+          `TryWrite '${psLiteral(outsideFile)}' 'OUTSIDE'`,
+        ].join("\n");
+
+        const result = await runPowerShell(project, script);
+        assert.equal(result.exitCode, 0);
+        assert.match(result.output, /PROJECT:OK/);
+        assert.match(result.output, /CONFIG:DENIED/);
+        assert.match(result.output, /SIBLING:OK/);
+        assert.match(result.output, /OUTSIDE:DENIED/);
+        assert.equal(await fs.stat(path.join(project, "project.txt")).then(() => true, () => false), true);
+        assert.equal(await fs.stat(path.join(project, ".pi", "other.toml")).then(() => true, () => false), true);
+        assert.equal(await fs.stat(path.join(project, ".pi", "mxc-config.toml")).then(() => true, () => false), false);
+        assert.equal(await fs.stat(outsideFile).then(() => true, () => false), false);
+
+        const canonicalOutside = path.join(await fs.realpath(outsideDir), "outside.txt");
+        await fs.writeFile(
+          path.join(project, ".pi", "mxc-config.toml"),
+          serializeConfig({ version: 1, whitelist: [canonicalOutside] }),
+          "utf8",
+        );
+
+        const reloaded = await runPowerShell(
+          project,
+          [
+            "Get-Content -LiteralPath '.pi\\mxc-config.toml' -ErrorAction Stop | Out-Null",
+            "Write-Output 'READ:OK'",
+            `try { Set-Content -LiteralPath '${psLiteral(outsideFile)}' -Value 'now' -ErrorAction Stop; Write-Output 'OUTSIDE2:OK' } catch { Write-Output 'OUTSIDE2:DENIED' }`,
+          ].join("\n"),
+        );
+        assert.equal(reloaded.exitCode, 0);
+        assert.match(reloaded.output, /READ:OK/);
+        assert.match(reloaded.output, /OUTSIDE2:OK/);
+        assert.equal(
+          await fs.readFile(outsideFile, "utf8").then((value) => value.trim()),
+          "now",
+        );
+      },
+      { parent: os.homedir(), prefix: ".pi-mxc-test-" },
+    );
+  },
+);
+
+test(
+  "file and directory whitelist entries cover expected paths only",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(
+      async (base) => {
+        const project = path.join(base, "project");
+        const temp = path.join(base, "temp");
+        const outside = path.join(base, "outside");
+        await Promise.all([fs.mkdir(project), fs.mkdir(temp), fs.mkdir(outside)]);
+        const allowedFile = path.join(outside, "allowed.txt");
+        const siblingFile = path.join(outside, "sibling.txt");
+        const allowedDir = path.join(outside, "allowed-dir");
+        const childFile = path.join(allowedDir, "child.txt");
+        const unlistedFile = path.join(outside, "unlisted.txt");
+        await fs.mkdir(allowedDir);
+
+        const script = [
+          "function TryWrite($path, $label) {",
+          "  try { Set-Content -LiteralPath $path -Value $label -ErrorAction Stop; Write-Output ($label + ':OK') }",
+          "  catch { Write-Output ($label + ':DENIED') }",
+          "}",
+          `TryWrite '${psLiteral(allowedFile)}' 'FILE'`,
+          `TryWrite '${psLiteral(siblingFile)}' 'SIBLING'`,
+          `TryWrite '${psLiteral(childFile)}' 'DIRCHILD'`,
+          `TryWrite '${psLiteral(unlistedFile)}' 'UNLISTED'`,
+        ].join("\n");
+
+        const result = await runInPolicy(
+          project,
+          temp,
+          [allowedFile, allowedDir],
+          script,
+        );
+        assert.equal(result.exitCode, 0);
+        assert.match(result.output, /FILE:OK/);
+        assert.match(result.output, /SIBLING:DENIED/);
+        assert.match(result.output, /DIRCHILD:OK/);
+        assert.match(result.output, /UNLISTED:DENIED/);
+        assert.equal(await fs.stat(allowedFile).then(() => true, () => false), true);
+        assert.equal(await fs.stat(siblingFile).then(() => true, () => false), false);
+        assert.equal(await fs.stat(childFile).then(() => true, () => false), true);
+        assert.equal(await fs.stat(unlistedFile).then(() => true, () => false), false);
+      },
+      { parent: os.homedir(), prefix: ".pi-mxc-test-" },
+    );
+  },
+);
+
+test(
+  "PowerShell operations time out and honor abort signals",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(async (project) => {
+      const started = Date.now();
+      await assert.rejects(
+        runPowerShell(project, "Start-Sleep -Seconds 10; Write-Output done", {
+          timeout: 1,
+        }),
+        (error: unknown) => error instanceof Error && error.message === "timeout:1",
+      );
+      assert.ok(Date.now() - started < 5000);
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 200);
+      const abortStarted = Date.now();
+      try {
+        await assert.rejects(
+          runPowerShell(project, "Start-Sleep -Seconds 10; Write-Output done", {
+            signal: controller.signal,
+          }),
+          (error: unknown) => error instanceof Error && error.message === "aborted",
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+      assert.ok(Date.now() - abortStarted < 4000);
+
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await assert.rejects(
+        runPowerShell(project, "Write-Output never", { signal: preAborted.signal }),
+        (error: unknown) => error instanceof Error && error.message === "aborted",
+      );
+    });
+  },
+);
+
+test(
+  "PowerShell operations refuse to run when the config directory is not a directory",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(async (project) => {
+      await fs.writeFile(path.join(project, ".pi"), "not a directory", "utf8");
+      await assert.rejects(
+        runPowerShell(project, "Write-Output never"),
+        /Cannot create config directory/,
+      );
+    });
+  },
+);
+
+test(
+  "symlink escape and junction cwd follow MXC's real-path policy",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(
+      async (base) => {
+        const project = path.join(base, "project");
+        const outside = path.join(base, "outside");
+        const projectLink = path.join(base, "project-link");
+        await fs.mkdir(project);
+        await fs.mkdir(outside);
+
+        try {
+          await fs.symlink(outside, path.join(project, "escape"), "junction");
+          await fs.symlink(project, projectLink, "junction");
+        } catch {
+          return;
+        }
+
+        const escapeResult = await runPowerShell(
+          project,
+          "try { Set-Content -LiteralPath '.\\escape\\evil.txt' -Value evil -ErrorAction Stop; Write-Output 'ESCAPE:OK' } catch { Write-Output 'ESCAPE:DENIED' }",
+        );
+        assert.equal(escapeResult.exitCode, 0);
+        assert.match(escapeResult.output, /ESCAPE:DENIED/);
+        assert.equal(
+          await fs.stat(path.join(outside, "evil.txt")).then(() => true, () => false),
+          false,
+        );
+
+        const cwdResult = await runPowerShell(
+          projectLink,
+          "try { Set-Content -LiteralPath 'via-link.txt' -Value ok -ErrorAction Stop; Write-Output 'CWD:OK' } catch { Write-Output 'CWD:DENIED' }",
+        );
+        assert.equal(cwdResult.exitCode, 0);
+        assert.match(cwdResult.output, /CWD:OK/);
+        assert.equal(
+          await fs.stat(path.join(project, "via-link.txt")).then(() => true, () => false),
+          true,
+        );
+      },
+      { parent: os.homedir(), prefix: ".pi-mxc-test-" },
+    );
+  },
+);
