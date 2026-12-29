@@ -89,3 +89,24 @@ test("checkWritablePath is the shared allowed/covering-root decision", () => {
     allowed: false,
   });
 });
+
+test("file whitelist entries cover only that exact path", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  const file = "D:\\Shared\\config.toml";
+  const whitelist = [file];
+  assert.deepEqual(checkWritablePath(workspace, whitelist, file), {
+    allowed: true,
+    coveredBy: file,
+  });
+  assert.deepEqual(checkWritablePath(workspace, whitelist, "d:\\shared\\CONFIG.TOML"), {
+    allowed: true,
+    coveredBy: file,
+  });
+  assert.deepEqual(checkWritablePath(workspace, whitelist, "D:\\Shared\\sibling.txt"), {
+    allowed: false,
+  });
+});

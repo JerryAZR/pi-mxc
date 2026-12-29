@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { errorMessage } from "./util.ts";
 
-export type DirectoryTargetValidation =
+export type WritableTargetValidation =
   | { ok: true; missing: boolean }
   | { ok: false; reason: string };
 
@@ -27,15 +27,16 @@ async function findNearestExistingAncestor(target: string): Promise<string | und
 }
 
 /**
- * Validate a directory whitelist target. Existing directories and nonexistent
- * directories whose immediate parent exists are accepted; files and paths with
- * missing parent directories are rejected.
+ * Validate a writable whitelist target. Existing files and directories, and
+ * nonexistent paths whose immediate parent exists, are accepted.
  */
-export async function validateDirectoryTarget(target: string): Promise<DirectoryTargetValidation> {
+export async function validateWritableTarget(
+  target: string,
+): Promise<WritableTargetValidation> {
   try {
     const stat = await fs.stat(target);
-    if (!stat.isDirectory()) {
-      return { ok: false, reason: "Whitelist entries must be directories" };
+    if (!stat.isFile() && !stat.isDirectory()) {
+      return { ok: false, reason: "Path must be a file or directory" };
     }
     return { ok: true, missing: false };
   } catch (error) {
@@ -46,7 +47,7 @@ export async function validateDirectoryTarget(target: string): Promise<Directory
 
   const parent = path.dirname(target);
   if (parent === target) {
-    return { ok: false, reason: "Path is not a directory and has no parent directory" };
+    return { ok: false, reason: "Path does not exist and has no parent directory" };
   }
 
   try {

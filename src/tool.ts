@@ -18,7 +18,7 @@ export const EDIT_PERMISSIONS_TOOL_NAME = "edit_permissions";
 const editPermissionsSchema = Type.Object({
   paths: Type.Array(Type.String(), {
     minItems: 1,
-    description: "Directory paths to add or remove.",
+    description: "File or directory paths to add or remove.",
   }),
   action: StringEnum(EDIT_PERMISSIONS_ACTIONS, {
     description: '"add" requests access; "remove" drops entries.',
@@ -99,8 +99,8 @@ export function createEditPermissionsTool() {
     name: EDIT_PERMISSIONS_TOOL_NAME,
     label: "Edit permissions",
     description:
-      "Request write access to directories outside the current working directory and temp directory. Adding prompts the user for approval; removing does not.",
-    promptSnippet: "Request write access to directories outside cwd and temp directory",
+      "Request write access to files or directories outside the current working directory and temp directory, using the narrowest path needed. Adding prompts the user for approval; removing does not.",
+    promptSnippet: "Request write access to files or directories outside cwd and temp directory",
     parameters: editPermissionsSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {

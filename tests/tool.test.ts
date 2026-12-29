@@ -76,7 +76,8 @@ test("tool metadata and schema expose edit_permissions add/remove", () => {
   assert.equal(tool.name, EDIT_PERMISSIONS_TOOL_NAME);
   assert.equal(tool.name, "edit_permissions");
   assert.equal(tool.executionMode, "sequential");
-  assert.match(tool.description, /outside the current working directory and temp directory/);
+  assert.match(tool.description, /files or directories outside the current working directory and temp directory/);
+  assert.match(tool.description, /narrowest path/);
   assert.doesNotMatch(tool.description, /mxc-config/);
   assert.equal(tool.promptGuidelines, undefined);
   assert.ok(tool.parameters);

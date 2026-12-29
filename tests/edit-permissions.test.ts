@@ -183,29 +183,56 @@ test("already writable defaults and whitelist entries are no-ops with no prompt"
   });
 });
 
-test("add rejects existing files and non-directory paths without prompting", async () => {
+test("add accepts an existing file and covers only that path", async () => {
   await withEnv(async (env) => {
     const file = path.join(env.outside, "file.txt");
+    const sibling = path.join(env.outside, "sibling.txt");
     fs.writeFileSync(file, "x");
-    let prompts = 0;
+    fs.writeFileSync(sibling, "y");
+    const requests: ApprovalRequest[] = [];
     const result = await runAdd(env, [file], {
+      confirm: async (request) => {
+        requests.push(request);
+        return { approved: true };
+      },
+    });
+
+    assert.equal(requests.length, 1);
+    assert.match(requests[0]!.message, new RegExp(file.replace(/\\/g, "\\\\")));
+    assert.equal(result.ok, true);
+    if (!result.ok || result.action !== "add") return;
+    assert.equal(result.outcomes[0]!.status, "added");
+    assert.deepEqual(result.whitelist, [file]);
+
+    let prompts = 0;
+    const again = await runAdd(env, [file], {
       confirm: async () => {
         prompts += 1;
         return { approved: true };
       },
     });
     assert.equal(prompts, 0);
-    assert.equal(result.ok, true);
-    if (!result.ok || result.action !== "add") return;
-    assert.equal(result.outcomes[0]!.status, "rejected");
-    assert.match(result.outcomes[0]!.reason ?? "", /must be directories/);
-    assert.equal(fs.existsSync(getConfigPath(env.workspace)), false);
+    assert.equal(again.ok, true);
+    if (!again.ok || again.action !== "add") return;
+    assert.equal(again.outcomes[0]!.status, "already_allowed");
+    assert.equal(again.outcomes[0]!.coveredBy, file);
+
+    const siblingResult = await runAdd(env, [sibling], {
+      confirm: async () => {
+        prompts += 1;
+        return { approved: true };
+      },
+    });
+    assert.equal(prompts, 1);
+    assert.equal(siblingResult.ok, true);
+    if (!siblingResult.ok || siblingResult.action !== "add") return;
+    assert.equal(siblingResult.outcomes[0]!.status, "added");
   });
 });
 
-test("add allows a nonexistent directory when its immediate parent exists", async () => {
+test("add allows a nonexistent path when its immediate parent exists", async () => {
   await withEnv(async (env) => {
-    const missing = path.join(env.outside, "newdir");
+    const missing = path.join(env.outside, "newfile.txt");
     const requests: ApprovalRequest[] = [];
     const result = await runAdd(env, [missing], {
       confirm: async (request) => {
@@ -223,7 +250,7 @@ test("add allows a nonexistent directory when its immediate parent exists", asyn
   });
 });
 
-test("add rejects a nonexistent directory when ancestor directories are missing", async () => {
+test("add rejects a nonexistent path when ancestor directories are missing", async () => {
   await withEnv(async (env) => {
     const deep = path.join(env.outside, "a", "b", "c");
     let prompts = 0;
@@ -250,11 +277,10 @@ test("add rejects a nonexistent directory when ancestor directories are missing"
 test("mixed add preserves input order and only prompts for candidates", async () => {
   await withEnv(async (env) => {
     const projectSub = path.join(env.projectRoot, "src");
-    const file = path.join(env.outside, "file.txt");
-    fs.writeFileSync(file, "x");
+    const deep = path.join(env.outside, "missing", "deep");
     const requests: ApprovalRequest[] = [];
 
-    const result = await runAdd(env, [projectSub, env.outside, file], {
+    const result = await runAdd(env, [projectSub, env.outside, deep], {
       confirm: async (request) => {
         requests.push(request);
         return { approved: true };

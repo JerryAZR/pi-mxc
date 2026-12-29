@@ -1,6 +1,6 @@
 import { loadConfig, updateConfig, type ConfigIssue } from "./config.ts";
 import type { ApprovalFn, ApprovalRequest } from "./approval.ts";
-import { validateDirectoryTarget } from "./directory-validation.ts";
+import { validateWritableTarget } from "./path-validation.ts";
 import { comparisonKey, dedupePaths, isSamePath } from "./paths.ts";
 import { errorMessage } from "./util.ts";
 import {
@@ -155,7 +155,7 @@ async function addPaths(
       continue;
     }
 
-    const validation = await validateDirectoryTarget(target);
+    const validation = await validateWritableTarget(target);
     if (!validation.ok) {
       outcomes[index] = { path: target, status: "rejected", reason: validation.reason };
       continue;
@@ -181,10 +181,10 @@ async function addPaths(
   if (params.signal?.aborted) {
     denyReason = "Permission request aborted";
   } else if (params.confirmApproval === undefined) {
-    denyReason = "No UI available to approve adding writable directories";
+    denyReason = "No UI available to approve adding writable paths";
   } else {
     const request: ApprovalRequest = {
-      title: "Allow write access to directories?",
+      title: "Allow write access?",
       message: approvalMessage(candidates, params.reason),
     };
     try {
