@@ -18,16 +18,14 @@ export const EDIT_PERMISSIONS_TOOL_NAME = "edit_permissions";
 const editPermissionsSchema = Type.Object({
   paths: Type.Array(Type.String(), {
     minItems: 1,
-    description:
-      "Directory paths to add to or remove from the writable whitelist. Relative paths resolve against the current working directory.",
+    description: "Directory paths to add or remove.",
   }),
   action: StringEnum(EDIT_PERMISSIONS_ACTIONS, {
-    description:
-      'Use "add" to request write access to directories (requires user approval) or "remove" to drop whitelist entries (no approval needed).',
+    description: '"add" requests access; "remove" drops entries.',
   }),
   reason: Type.Optional(
     Type.String({
-      description: "Optional short explanation shown to the user when requesting approval.",
+      description: "Shown to the user when requesting approval.",
     }),
   ),
 });
@@ -59,17 +57,18 @@ function describeRemoveOutcome(outcome: RemovePathOutcome): string {
 }
 
 function formatResult(result: EditPermissionsResult): string {
-  const lines: string[] = [`edit_permissions (${result.action})`];
-
   if (!result.ok) {
-    lines.push("Config error:");
-    for (const issue of result.issues) {
-      lines.push(`- [${issue.code}] ${issue.message}`);
+    if (result.issues.length === 1) {
+      const issue = result.issues[0]!;
+      return `Config error: [${issue.code}] ${issue.message}`;
     }
-    lines.push(`Config: ${result.configPath}`);
-    return lines.join("\n");
+    return [
+      "Config error:",
+      ...result.issues.map((issue) => `- [${issue.code}] ${issue.message}`),
+    ].join("\n");
   }
 
+  const lines: string[] = [];
   if (result.outcomes.length === 0) {
     lines.push("No paths processed.");
   } else if (result.action === "add") {
@@ -83,18 +82,8 @@ function formatResult(result: EditPermissionsResult): string {
   }
 
   if (result.action === "add" && result.approvalNote !== undefined) {
-    lines.push(`User note: ${result.approvalNote}`);
+    lines.push(`User note: ${JSON.stringify(result.approvalNote)}`);
   }
-
-  lines.push("Effective whitelist:");
-  if (result.whitelist.length === 0) {
-    lines.push("  (none)");
-  } else {
-    for (const entry of result.whitelist) {
-      lines.push(`  - ${entry}`);
-    }
-  }
-  lines.push(`Config: ${result.configPath}`);
   return lines.join("\n");
 }
 
@@ -110,12 +99,8 @@ export function createEditPermissionsTool() {
     name: EDIT_PERMISSIONS_TOOL_NAME,
     label: "Edit permissions",
     description:
-      "Add or remove writable directory entries in the project's pi-mxc permission config (.pi/mxc-config.toml). Only directories are accepted; relative paths resolve against the current working directory. Adding paths requires user approval; removing paths does not.",
-    promptSnippet: "Manage writable directories in .pi/mxc-config.toml",
-    promptGuidelines: [
-      "Use edit_permissions to request write access to directories outside the project and temp directory; do not edit .pi/mxc-config.toml directly.",
-      "edit_permissions adding a path requires user approval; removing a path does not.",
-    ],
+      "Request write access to directories outside the current working directory and temp directory. Adding prompts the user for approval; removing does not.",
+    promptSnippet: "Request write access to directories outside cwd and temp directory",
     parameters: editPermissionsSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {

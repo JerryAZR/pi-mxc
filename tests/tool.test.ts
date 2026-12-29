@@ -76,6 +76,9 @@ test("tool metadata and schema expose edit_permissions add/remove", () => {
   assert.equal(tool.name, EDIT_PERMISSIONS_TOOL_NAME);
   assert.equal(tool.name, "edit_permissions");
   assert.equal(tool.executionMode, "sequential");
+  assert.match(tool.description, /outside the current working directory and temp directory/);
+  assert.doesNotMatch(tool.description, /mxc-config/);
+  assert.equal(tool.promptGuidelines, undefined);
   assert.ok(tool.parameters);
 });
 
@@ -104,9 +107,10 @@ test("tool add approval persists and returns added outcome", async () => {
     assert.equal(details.outcomes[0]!.status, "added");
     assert.equal(details.approvalNote, "just for the build directory");
     assert.deepEqual(details.whitelist, [outside]);
-    assert.match(textOf(result), /added/);
-    assert.match(textOf(result), /User note: just for the build directory/);
-    assert.match(textOf(result), /Effective whitelist/);
+    assert.equal(
+      textOf(result),
+      `- ${outside}: added\nUser note: "just for the build directory"`,
+    );
 
     const loaded = await loadConfig(workspaceFor(projectRoot));
     assert.equal(loaded.ok, true);
@@ -197,7 +201,7 @@ test("tool remove needs no approval and updates config", async () => {
     if (!details.ok || details.action !== "remove") return;
     assert.equal(details.outcomes[0]!.status, "removed");
     assert.deepEqual(details.whitelist, []);
-    assert.match(textOf(result), /removed/);
+    assert.equal(textOf(result), `- ${outside}: removed`);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -221,7 +225,7 @@ test("tool reports invalid config as an error result", async () => {
     assert.equal(details.ok, false);
     if (details.ok) return;
     assert.equal(details.issues[0]!.code, "parse_error");
-    assert.match(textOf(result), /Config error/);
+    assert.match(textOf(result), /^Config error: \[parse_error\] /);
     assert.equal(fs.readFileSync(configPath, "utf8"), "version = 1\nwhitelist = [");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
