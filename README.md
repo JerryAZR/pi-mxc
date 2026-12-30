@@ -130,4 +130,4 @@ npm run check
 
 ## License
 
-License selection is pending finalization before publishing (MIT or MITNC-1.1).
+[MIT](LICENSE)
