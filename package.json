@@ -6,6 +6,14 @@
   "main": "./index.ts",
   "types": "./index.ts",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JerryAZR/pi-mxc.git"
+  },
+  "homepage": "https://github.com/JerryAZR/pi-mxc#readme",
+  "bugs": {
+    "url": "https://github.com/JerryAZR/pi-mxc/issues"
+  },
   "keywords": [
     "pi",
     "pi-extension",
