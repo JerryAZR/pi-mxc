@@ -20,8 +20,8 @@ export type AddScopeStatus = "added" | "already_covered";
 
 export interface AddScopeResult {
   readonly status: AddScopeStatus;
-  /** Covering scopes when the target was already covered; empty when added. */
-  readonly coverage: readonly ScopeCoverage[];
+  /** Covering scope when the target was already covered. */
+  readonly coverage?: ScopeCoverage;
   /** Strictly descendant scopes removed because the new scope subsumes them. */
   readonly removedScopes: readonly string[];
 }
@@ -35,7 +35,7 @@ export type RemoveScopeStatus =
 export interface RemoveScopeResult {
   readonly status: RemoveScopeStatus;
   /** Blocking coverage when status is covered_by_ancestor/covered_by_default. */
-  readonly coverage: readonly ScopeCoverage[];
+  readonly coverage?: ScopeCoverage;
   /** Scopes removed at or below the target. */
   readonly removedScopes: readonly string[];
   /** Default writable roots strictly below the target that remain writable. */
@@ -47,7 +47,11 @@ export interface WriteScopeSet {
   readonly defaultRoots: readonly string[];
   /** Canonical persistent writable scopes (no duplicates or nested scopes). */
   readonly scopes: readonly string[];
-  findCoverage(target: string): ScopeCoverage[];
+  /**
+   * Resolve the covering default/grant scope. Defaults take priority; because
+   * scopes form an antichain, at most one grant can cover the target.
+   */
+  findCoverage(target: string): ScopeCoverage | undefined;
   findDescendantScopes(target: string): string[];
   addScope(target: string): AddScopeResult;
   removeScope(target: string): RemoveScopeResult;
@@ -70,24 +74,26 @@ export function createWriteScopeSet(
   const normalize = (value: string): string =>
     normalizeStoredAbsolutePath(value, flavor);
 
-  const findCoverage = (rawTarget: string): ScopeCoverage[] => {
+  const findCoverage = (rawTarget: string): ScopeCoverage | undefined => {
     const target = normalize(rawTarget);
-    const coverage: ScopeCoverage[] = [];
-    const addCoverage = (
-      scope: string,
-      kind: ScopeKind,
-    ): void => {
-      if (!isPathWithin(scope, target, flavor)) return;
-      coverage.push({
+    const match = (scope: string, kind: ScopeKind): ScopeCoverage | undefined => {
+      if (!isPathWithin(scope, target, flavor)) return undefined;
+      return {
         scope,
         kind,
         relation: isSamePath(scope, target, flavor) ? "exact" : "ancestor",
-      });
+      };
     };
 
-    for (const root of defaultRoots) addCoverage(root, "default");
-    for (const scope of scopes) addCoverage(scope, "grant");
-    return coverage;
+    for (const root of defaultRoots) {
+      const coverage = match(root, "default");
+      if (coverage !== undefined) return coverage;
+    }
+    for (const scope of scopes) {
+      const coverage = match(scope, "grant");
+      if (coverage !== undefined) return coverage;
+    }
+    return undefined;
   };
 
   const findDescendantScopes = (rawTarget: string): string[] => {
@@ -101,7 +107,7 @@ export function createWriteScopeSet(
   const addScope = (rawTarget: string): AddScopeResult => {
     const target = normalize(rawTarget);
     const coverage = findCoverage(target);
-    if (coverage.length > 0) {
+    if (coverage !== undefined) {
       return { status: "already_covered", coverage, removedScopes: [] };
     }
 
@@ -111,14 +117,13 @@ export function createWriteScopeSet(
       scopes = scopes.filter((scope) => !removedKeys.has(scope));
     }
     scopes.push(target);
-    return { status: "added", coverage: [], removedScopes };
+    return { status: "added", removedScopes };
   };
 
   const removeScope = (rawTarget: string): RemoveScopeResult => {
     const target = normalize(rawTarget);
     const coverage = findCoverage(target);
-    const defaultCoverage = coverage.filter((entry) => entry.kind === "default");
-    if (defaultCoverage.length > 0) {
+    if (coverage?.kind === "default") {
       return {
         status: "covered_by_default",
         coverage,
@@ -126,11 +131,7 @@ export function createWriteScopeSet(
         remainingDefaultRoots: [],
       };
     }
-
-    const ancestorCoverage = coverage.filter(
-      (entry) => entry.kind === "grant" && entry.relation === "ancestor",
-    );
-    if (ancestorCoverage.length > 0) {
+    if (coverage?.kind === "grant" && coverage.relation === "ancestor") {
       return {
         status: "covered_by_ancestor",
         coverage,
@@ -154,7 +155,6 @@ export function createWriteScopeSet(
 
     return {
       status: removedScopes.length > 0 ? "removed" : "already_removed",
-      coverage: [],
       removedScopes,
       remainingDefaultRoots,
     };

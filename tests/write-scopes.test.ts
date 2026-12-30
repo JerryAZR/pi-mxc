@@ -20,6 +20,11 @@ test("createWriteScopeSet canonicalizes defaults, duplicates, and nested scopes"
 
   assert.deepEqual(set.defaultRoots, ["/work/project", "/tmp"]);
   assert.deepEqual(set.scopes, ["/ext/repo", "/ext/other"]);
+  assert.deepEqual(set.findCoverage("/ext/repo/src/a.ts"), {
+    scope: "/ext/repo",
+    kind: "grant",
+    relation: "ancestor",
+  });
   assert.deepEqual(
     createWriteScopeSet(posixWorkspace(), ["/ext/repo", "/ext/repo/src"]).scopes,
     ["/ext/repo"],
@@ -29,36 +34,54 @@ test("createWriteScopeSet canonicalizes defaults, duplicates, and nested scopes"
 test("findCoverage reports kind and exact/ancestor relation for defaults and grants", () => {
   const set = createWriteScopeSet(posixWorkspace(), ["/ext/repo", "/data/file.txt"]);
 
-  assert.deepEqual(set.findCoverage("/work/project"), [
-    { scope: "/work/project", kind: "default", relation: "exact" },
-  ]);
-  assert.deepEqual(set.findCoverage("/work/project/src/a.ts"), [
-    { scope: "/work/project", kind: "default", relation: "ancestor" },
-  ]);
-  assert.deepEqual(set.findCoverage("/tmp/scratch"), [
-    { scope: "/tmp", kind: "default", relation: "ancestor" },
-  ]);
-  assert.deepEqual(set.findCoverage("/ext/repo"), [
-    { scope: "/ext/repo", kind: "grant", relation: "exact" },
-  ]);
-  assert.deepEqual(set.findCoverage("/ext/repo/src/a.ts"), [
-    { scope: "/ext/repo", kind: "grant", relation: "ancestor" },
-  ]);
-  assert.deepEqual(set.findCoverage("/ext/repo2"), []);
-  assert.deepEqual(set.findCoverage("/data/file.txt"), [
-    { scope: "/data/file.txt", kind: "grant", relation: "exact" },
-  ]);
-  assert.deepEqual(set.findCoverage("/unrelated"), []);
+  assert.deepEqual(set.findCoverage("/work/project"), {
+    scope: "/work/project",
+    kind: "default",
+    relation: "exact",
+  });
+  assert.deepEqual(set.findCoverage("/work/project/src/a.ts"), {
+    scope: "/work/project",
+    kind: "default",
+    relation: "ancestor",
+  });
+  assert.deepEqual(set.findCoverage("/tmp/scratch"), {
+    scope: "/tmp",
+    kind: "default",
+    relation: "ancestor",
+  });
+  assert.deepEqual(set.findCoverage("/ext/repo"), {
+    scope: "/ext/repo",
+    kind: "grant",
+    relation: "exact",
+  });
+  assert.deepEqual(set.findCoverage("/ext/repo/src/a.ts"), {
+    scope: "/ext/repo",
+    kind: "grant",
+    relation: "ancestor",
+  });
+  assert.equal(set.findCoverage("/ext/repo2"), undefined);
+  assert.deepEqual(set.findCoverage("/data/file.txt"), {
+    scope: "/data/file.txt",
+    kind: "grant",
+    relation: "exact",
+  });
+  assert.equal(set.findCoverage("/unrelated"), undefined);
 });
 
-test("findCoverage includes both default and grant coverage when both apply", () => {
+test("findCoverage resolves overlapping default and grant coverage with default priority", () => {
   const workspace = posixWorkspace("/parent/project", "/tmp");
   const set = createWriteScopeSet(workspace, ["/parent"]);
 
-  assert.deepEqual(set.findCoverage("/parent/project/src"), [
-    { scope: "/parent/project", kind: "default", relation: "ancestor" },
-    { scope: "/parent", kind: "grant", relation: "ancestor" },
-  ]);
+  assert.deepEqual(set.findCoverage("/parent/project/src"), {
+    scope: "/parent/project",
+    kind: "default",
+    relation: "ancestor",
+  });
+  assert.deepEqual(set.findCoverage("/parent/other"), {
+    scope: "/parent",
+    kind: "grant",
+    relation: "ancestor",
+  });
 });
 
 test("findDescendantScopes returns strict grant descendants only", () => {
@@ -80,7 +103,6 @@ test("addScope adds new scopes and removes strict descendants", () => {
   const added = set.addScope("/ext/repo");
   assert.deepEqual(added, {
     status: "added",
-    coverage: [],
     removedScopes: ["/ext/repo/src"],
   });
   assert.deepEqual(set.scopes, ["/ext/other", "/ext/repo"]);
@@ -88,7 +110,7 @@ test("addScope adds new scopes and removes strict descendants", () => {
   const repeated = set.addScope("/ext/repo");
   assert.deepEqual(repeated, {
     status: "already_covered",
-    coverage: [{ scope: "/ext/repo", kind: "grant", relation: "exact" }],
+    coverage: { scope: "/ext/repo", kind: "grant", relation: "exact" },
     removedScopes: [],
   });
   assert.deepEqual(set.scopes, ["/ext/other", "/ext/repo"]);
@@ -96,7 +118,7 @@ test("addScope adds new scopes and removes strict descendants", () => {
   const child = set.addScope("/ext/repo/lib");
   assert.deepEqual(child, {
     status: "already_covered",
-    coverage: [{ scope: "/ext/repo", kind: "grant", relation: "ancestor" }],
+    coverage: { scope: "/ext/repo", kind: "grant", relation: "ancestor" },
     removedScopes: [],
   });
   assert.deepEqual(set.scopes, ["/ext/other", "/ext/repo"]);
@@ -108,7 +130,7 @@ test("addScope treats default-root coverage as already covered", () => {
   for (const target of ["/work/project/src/a.ts", "/work/project", "/tmp/cache"]) {
     const result = set.addScope(target);
     assert.equal(result.status, "already_covered", target);
-    assert.equal(result.coverage[0]?.kind, "default", target);
+    assert.equal(result.coverage?.kind, "default", target);
     assert.deepEqual(result.removedScopes, [], target);
   }
   assert.deepEqual(set.scopes, []);
@@ -124,7 +146,6 @@ test("removeScope removes exact grants and descendant grants", () => {
   const exact = set.removeScope("/data/file.txt");
   assert.deepEqual(exact, {
     status: "removed",
-    coverage: [],
     removedScopes: ["/data/file.txt"],
     remainingDefaultRoots: [],
   });
@@ -133,7 +154,6 @@ test("removeScope removes exact grants and descendant grants", () => {
   const parent = set.removeScope("/ext");
   assert.deepEqual(parent, {
     status: "removed",
-    coverage: [],
     removedScopes: ["/ext/repo", "/ext/other"],
     remainingDefaultRoots: [],
   });
@@ -141,7 +161,6 @@ test("removeScope removes exact grants and descendant grants", () => {
 
   assert.deepEqual(set.removeScope("/ext"), {
     status: "already_removed",
-    coverage: [],
     removedScopes: [],
     remainingDefaultRoots: [],
   });
@@ -153,7 +172,6 @@ test("removeScope removes child grants when only a descendant was granted", () =
   const result = set.removeScope("/ext/repo");
   assert.deepEqual(result, {
     status: "removed",
-    coverage: [],
     removedScopes: ["/ext/repo/src"],
     remainingDefaultRoots: [],
   });
@@ -166,7 +184,7 @@ test("removeScope refuses when a strict ancestor grant covers the target", () =>
 
   assert.deepEqual(result, {
     status: "covered_by_ancestor",
-    coverage: [{ scope: "/ext/repo", kind: "grant", relation: "ancestor" }],
+    coverage: { scope: "/ext/repo", kind: "grant", relation: "ancestor" },
     removedScopes: [],
     remainingDefaultRoots: [],
   });
@@ -178,13 +196,13 @@ test("removeScope refuses when a default root covers the target", () => {
 
   assert.deepEqual(set.removeScope("/work/project/src/a.ts"), {
     status: "covered_by_default",
-    coverage: [{ scope: "/work/project", kind: "default", relation: "ancestor" }],
+    coverage: { scope: "/work/project", kind: "default", relation: "ancestor" },
     removedScopes: [],
     remainingDefaultRoots: [],
   });
   assert.deepEqual(set.removeScope("/work/project"), {
     status: "covered_by_default",
-    coverage: [{ scope: "/work/project", kind: "default", relation: "exact" }],
+    coverage: { scope: "/work/project", kind: "default", relation: "exact" },
     removedScopes: [],
     remainingDefaultRoots: [],
   });
@@ -197,7 +215,6 @@ test("removeScope reports default roots strictly below a removed ancestor grant"
   const result = set.removeScope("/parent");
   assert.deepEqual(result, {
     status: "removed",
-    coverage: [],
     removedScopes: ["/parent"],
     remainingDefaultRoots: ["/parent/project"],
   });
@@ -206,7 +223,6 @@ test("removeScope reports default roots strictly below a removed ancestor grant"
   const noGrant = set.removeScope("/parent");
   assert.deepEqual(noGrant, {
     status: "already_removed",
-    coverage: [],
     removedScopes: [],
     remainingDefaultRoots: ["/parent/project"],
   });
@@ -225,15 +241,19 @@ test("scope comparisons follow Windows case-insensitivity and separators", () =>
   ]);
 
   assert.deepEqual(set.scopes, ["D:\\Shared"]);
-  assert.deepEqual(set.findCoverage("d:\\shared\\file.txt"), [
-    { scope: "D:\\Shared", kind: "grant", relation: "ancestor" },
-  ]);
-  assert.deepEqual(set.findCoverage("c:\\work\\proj\\src"), [
-    { scope: "C:\\Work\\Proj", kind: "default", relation: "ancestor" },
-  ]);
+  assert.deepEqual(set.findCoverage("d:\\shared\\file.txt"), {
+    scope: "D:\\Shared",
+    kind: "grant",
+    relation: "ancestor",
+  });
+  assert.deepEqual(set.findCoverage("c:\\work\\proj\\src"), {
+    scope: "C:\\Work\\Proj",
+    kind: "default",
+    relation: "ancestor",
+  });
   assert.deepEqual(set.removeScope("D:\\SHARED\\Sub"), {
     status: "covered_by_ancestor",
-    coverage: [{ scope: "D:\\Shared", kind: "grant", relation: "ancestor" }],
+    coverage: { scope: "D:\\Shared", kind: "grant", relation: "ancestor" },
     removedScopes: [],
     remainingDefaultRoots: [],
   });
