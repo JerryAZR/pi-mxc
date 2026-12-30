@@ -83,7 +83,7 @@ test("tool metadata exposes request_write_access and revoke_write_access", () =>
   assert.equal(request.executionMode, "sequential");
   assert.match(request.description, /files or directories outside/);
   assert.match(request.description, /Choose the appropriate scope/);
-  assert.match(request.description, /directories include all descendants/);
+  assert.match(request.description, /granted paths include all descendants/);
   assert.match(request.description, /Requires user approval/);
   assert.doesNotMatch(request.description, /narrowest/);
   assert.equal(request.promptGuidelines, undefined);
@@ -93,7 +93,7 @@ test("tool metadata exposes request_write_access and revoke_write_access", () =>
   assert.equal(revoke.name, REVOKE_WRITE_ACCESS_TOOL_NAME);
   assert.equal(revoke.name, "revoke_write_access");
   assert.equal(revoke.executionMode, "sequential");
-  assert.match(revoke.description, /Revoke write access/);
+  assert.match(revoke.description, /Revoke write access to paths/);
   assert.match(revoke.description, /descendants/);
   assert.equal(revoke.promptGuidelines, undefined);
   assert.ok(revoke.parameters);

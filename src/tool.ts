@@ -136,7 +136,7 @@ export function createRequestWriteAccessTool() {
     name: REQUEST_WRITE_ACCESS_TOOL_NAME,
     label: "Request write access",
     description:
-      "Request write access to files or directories outside the current working directory and temp directory. Choose the appropriate scope; directories include all descendants. Requires user approval.",
+      "Request write access to files or directories outside the current working directory and temp directory. Choose the appropriate scope; granted paths include all descendants. Requires user approval.",
     promptSnippet: "Request write access to files or directories",
     parameters: requestWriteAccessSchema,
     executionMode: "sequential",
@@ -165,7 +165,7 @@ export function createRevokeWriteAccessTool() {
     name: REVOKE_WRITE_ACCESS_TOOL_NAME,
     label: "Revoke write access",
     description:
-      "Revoke write access to files or directories and their descendants. Reports access that cannot be revoked or remains writable.",
+      "Revoke write access to paths and their descendants. Reports access that cannot be revoked or remains writable.",
     promptSnippet: "Revoke write access to files or directories",
     parameters: revokeWriteAccessSchema,
     executionMode: "sequential",

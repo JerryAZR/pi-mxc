@@ -107,7 +107,7 @@ test("request prompts once, persists the canonical scope, and reports granted", 
     assert.match(requests[0]!.title, /Grant write access/);
     assert.match(requests[0]!.message, new RegExp(env.outside.replace(/\\/g, "\\\\")));
     assert.match(requests[0]!.message, /shared build output/);
-    assert.match(requests[0]!.message, /Directories include all descendants/);
+    assert.match(requests[0]!.message, /Granted paths include all descendants/);
 
     assert.equal(result.ok, true);
     if (!result.ok) return;

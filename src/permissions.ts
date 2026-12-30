@@ -145,7 +145,7 @@ function approvalMessage(
       lines.push(`    supersedes existing: ${candidate.supersededScopes.join(", ")}`);
     }
   }
-  lines.push("", "Directories include all descendants.");
+  lines.push("", "Granted paths include all descendants.");
   if (reason !== undefined && reason.trim() !== "") {
     lines.push("", `Reason: ${reason.trim()}`);
   }
