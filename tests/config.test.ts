@@ -242,7 +242,6 @@ test("updateConfig returning null skips writing", async () => {
   await withTempDir(async (dir) => {
     const workspace = workspaceFor(dir);
     const configPath = getConfigPath(workspace);
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     const custom = `${CONFIG_HEADER}\n# keep me\nversion = 1\nwhitelist = []\n`;
     fs.writeFileSync(configPath, custom, "utf8");
 

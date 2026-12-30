@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAccessPolicy } from "../src/access-policy.ts";
+import { getConfigPath } from "../src/config.ts";
 import { isPathWithin, isSamePath } from "../src/paths.ts";
 import { createWorkspace } from "../src/workspace.ts";
 
@@ -49,13 +50,13 @@ test("checkWritable protects the pi-mxc config file", () => {
     tmpDir: "C:\\Temp",
     flavor: "windows",
   });
-  const configPath = "C:\\Work\\proj\\.pi-mxc.toml";
+  const configPath = getConfigPath(workspace);
   const policy = createAccessPolicy(workspace, []);
   assert.deepEqual(policy.checkWritable(configPath), {
     allowed: false,
     reason: "protected_config",
   });
-  assert.deepEqual(policy.checkWritable("c:\\work\\proj\\.PI-MXC.TOML"), {
+  assert.deepEqual(policy.checkWritable(configPath.toUpperCase()), {
     allowed: false,
     reason: "protected_config",
   });
@@ -81,7 +82,7 @@ test("query and export agree on writable, protected, and denied paths", () => {
   });
   const whitelistedFile = "D:\\Shared\\config.toml";
   const whitelistedDir = "E:\\SharedDir";
-  const configPath = "C:\\Work\\proj\\.pi-mxc.toml";
+  const configPath = getConfigPath(workspace);
   const policy = createAccessPolicy(workspace, [whitelistedFile, whitelistedDir, configPath]);
   const exported = policy.toMxcFilesystemPolicy();
   const writableRoots = exported.readwritePaths ?? [];

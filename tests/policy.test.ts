@@ -5,7 +5,8 @@ import test from "node:test";
 import { createAccessPolicy } from "../src/access-policy.ts";
 import { getConfigPath } from "../src/config.ts";
 import { isSamePath } from "../src/paths.ts";
-import { cleanEnvironment, compilePolicy } from "../src/policy.ts";
+import { compilePolicy } from "../src/policy.ts";
+import { cleanEnvironment } from "../src/util.ts";
 import { createResolvedWorkspace, createWorkspace } from "../src/workspace.ts";
 import { withTempDir } from "./helpers.ts";
 
@@ -74,6 +75,7 @@ test("compilePolicy omits environment and timeout when not provided", () => {
     tmpDir: "/tmp",
     flavor: "posix",
   });
+  const configPath = getConfigPath(workspace);
   const policy = createAccessPolicy(workspace, ["/allowed"]);
   const request = compilePolicy({
     policy,
@@ -85,7 +87,7 @@ test("compilePolicy omits environment and timeout when not provided", () => {
   assert.equal(request.workingDirectory, "/project");
   assert.deepEqual(request.filesystem, {
     readwritePaths: ["/project", "/tmp", "/allowed"],
-    readonlyPaths: ["/", "/project/.pi-mxc.toml"],
+    readonlyPaths: ["/", configPath],
   });
 });
 
@@ -96,11 +98,12 @@ test("access policy export uses workspace roots independent of cwd", () => {
     tmpDir: "/tmp",
     flavor: "posix",
   });
-  const policy = createAccessPolicy(workspace, ["/project/.pi-mxc.toml"]);
+  const configPath = getConfigPath(workspace);
+  const policy = createAccessPolicy(workspace, [configPath]);
   const exported = policy.toMxcFilesystemPolicy();
 
   assert.deepEqual(exported.readwritePaths, ["/project", "/tmp"]);
-  assert.ok(exported.readonlyPaths?.includes("/project/.pi-mxc.toml"));
+  assert.ok(exported.readonlyPaths?.includes(configPath));
 });
 
 test("cleanEnvironment filters non-string values", () => {

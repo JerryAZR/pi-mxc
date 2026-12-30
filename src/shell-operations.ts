@@ -3,7 +3,7 @@ import {
   createLocalPowerShellOperations,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
-import { resolveEffectivePolicy, summarizeConfigIssues } from "./effective-policy.ts";
+import { applyConfigStatus, resolveEffectivePolicy } from "./effective-policy.ts";
 import {
   executeMxcRequest,
   MxcLaunchError,
@@ -18,12 +18,6 @@ import {
 import type { StatusWriter } from "./status.ts";
 import { errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
-
-export {
-  buildPowerShellCommand,
-  buildWindowsCommandLine,
-  quoteWindowsArgument,
-} from "./powershell-command.ts";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000;
@@ -77,14 +71,7 @@ export function createMxcPowerShellOperations(
 
       const workspace = await resolveProjectWorkspace(cwd);
       const resolved = await resolveEffectivePolicy(workspace);
-      if (resolved.issues.length > 0) {
-        status?.setIssue(
-          "config",
-          `Invalid pi-mxc config (${summarizeConfigIssues(resolved.issues)}); using default writable roots`,
-        );
-      } else {
-        status?.clearIssue("config");
-      }
+      applyConfigStatus(status, resolved.issues);
 
       const request = compilePolicy({
         policy: resolved.policy,

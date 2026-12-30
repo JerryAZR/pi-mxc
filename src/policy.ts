@@ -4,6 +4,7 @@ import type {
   UiPolicy,
 } from "@microsoft/mxc-sdk/v1";
 import type { AccessPolicy } from "./access-policy.ts";
+import { cleanEnvironment } from "./util.ts";
 
 /** Network is intentionally unrestricted; pi-mxc only restricts filesystem writes. */
 export function allowAllNetwork(): NetworkPolicy {
@@ -20,17 +21,6 @@ export function defaultUiPolicy(): UiPolicy {
     clipboard: "none",
     allowInputInjection: false,
   };
-}
-
-
-export function cleanEnvironment(
-  environment: NodeJS.ProcessEnv,
-): Record<string, string> {
-  const cleaned: Record<string, string> = {};
-  for (const [key, value] of Object.entries(environment)) {
-    if (typeof value === "string") cleaned[key] = value;
-  }
-  return cleaned;
 }
 
 export interface CompilePolicyOptions {

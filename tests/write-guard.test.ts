@@ -124,7 +124,6 @@ test("blocks writes to the protected pi-mxc config file", async () => {
   const env = createEnv();
   try {
     const configPath = getConfigPath(workspaceFor(env.project));
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = []\n", "utf8");
 
     for (const event of [writeEvent(configPath), editEvent(configPath)]) {

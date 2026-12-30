@@ -4,19 +4,14 @@ import {
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
 import { createMxcPowerShellOperations } from "./shell-operations.ts";
-import {
-  createStatusController,
-  type StatusController,
-} from "./status.ts";
+import type { StatusController } from "./status.ts";
 import { detectMxcSupport, type MxcSupport } from "./support.ts";
-
-export { PI_MXC_STATUS_KEY } from "./status.ts";
 
 export interface SessionToolDependencies {
   platform?: NodeJS.Platform;
-  detectSupport?: () => Promise<MxcSupport>;
+  detectSupport?: (platform: NodeJS.Platform) => Promise<MxcSupport>;
   createPowerShellOperations?: () => Promise<PowerShellOperations> | PowerShellOperations;
-  status?: StatusController;
+  status: StatusController;
 }
 
 /**
@@ -32,11 +27,12 @@ export function windowsActiveTools(active: readonly string[]): string[] {
 
 export function registerSessionTools(
   pi: ExtensionAPI,
-  dependencies: SessionToolDependencies = {},
+  dependencies: SessionToolDependencies,
 ): void {
   const platform = dependencies.platform ?? process.platform;
-  const detectSupport = dependencies.detectSupport ?? detectMxcSupport;
-  const status = dependencies.status ?? createStatusController();
+  const detectSupport =
+    dependencies.detectSupport ?? ((target) => detectMxcSupport(target));
+  const status = dependencies.status;
   const createOperations =
     dependencies.createPowerShellOperations ??
     (() => createMxcPowerShellOperations({ status }));
@@ -45,15 +41,7 @@ export function registerSessionTools(
 
   pi.on("session_start", async (_event, ctx) => {
     status.bind(ctx.ui);
-    if (platform !== "win32") {
-      status.setIssue(
-        "availability",
-        "MXC shell sandbox unavailable: shell tools are not sandboxed",
-      );
-      return;
-    }
-
-    const support = await detectSupport();
+    const support = await detectSupport(platform);
     if (!support.supported) {
       const reason = support.reason ?? "MXC is unavailable";
       status.setIssue(

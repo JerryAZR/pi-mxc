@@ -5,19 +5,20 @@ import {
   type ToolCallEvent,
   type ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { resolveEffectivePolicy, summarizeConfigIssues } from "./effective-policy.ts";
-import { isWindowsTempShellPath, resolveAgentPath } from "./path-resolver.ts";
 import {
-  createStatusController,
-  type StatusWriter,
-} from "./status.ts";
+  applyConfigStatus,
+  resolveEffectivePolicy,
+  summarizeConfigIssues,
+} from "./effective-policy.ts";
+import { isWindowsTempShellPath, resolveAgentPath } from "./path-resolver.ts";
+import type { StatusWriter } from "./status.ts";
 import { errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
 export async function guardWriteOrEditToolCall(
   event: ToolCallEvent,
   ctx: Pick<ExtensionContext, "cwd">,
-  status: StatusWriter = createStatusController(),
+  status?: StatusWriter,
 ): Promise<ToolCallEventResult | undefined> {
   if (!isToolCallEventType("write", event) && !isToolCallEventType("edit", event)) {
     return undefined;
@@ -40,14 +41,7 @@ export async function guardWriteOrEditToolCall(
   }
 
   const resolved = await resolveEffectivePolicy(workspace);
-  if (resolved.issues.length > 0) {
-    status.setIssue(
-      "config",
-      `Invalid pi-mxc config (${summarizeConfigIssues(resolved.issues)}); using default writable roots`,
-    );
-  } else {
-    status.clearIssue("config");
-  }
+  applyConfigStatus(status, resolved.issues);
 
   const access = resolved.policy.checkWritable(target);
   if (!access.allowed) {
@@ -66,10 +60,7 @@ export async function guardWriteOrEditToolCall(
   return undefined;
 }
 
-export function registerWriteGuard(
-  pi: ExtensionAPI,
-  status: StatusWriter = createStatusController(),
-): void {
+export function registerWriteGuard(pi: ExtensionAPI, status: StatusWriter): void {
   pi.on("tool_call", async (event, ctx) =>
     guardWriteOrEditToolCall(event, ctx, status),
   );

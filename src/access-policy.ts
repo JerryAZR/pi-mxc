@@ -1,9 +1,8 @@
 import type { FilesystemPolicy } from "@microsoft/mxc-sdk/v1";
-import { getConfigPath } from "./config.ts";
+import { getConfigPath, isConfigPath } from "./config.ts";
 import {
   dedupePaths,
   isPathWithin,
-  isSamePath,
   type PathFlavor,
 } from "./paths.ts";
 import type { Workspace } from "./workspace.ts";
@@ -47,7 +46,7 @@ export function createAccessPolicy(
     workspace.flavor,
   );
   const readwritePaths = effectiveRoots.filter(
-    (root) => !isSamePath(root, configPath, workspace.flavor),
+    (root) => !isConfigPath(workspace, root),
   );
   const readonlyPaths = dedupePaths(
     [...readOnlyRootsForFlavor(workspace.flavor), configPath],
@@ -58,7 +57,7 @@ export function createAccessPolicy(
     workspace,
     whitelist: policyWhitelist,
     checkWritable(target) {
-      if (isSamePath(configPath, target, workspace.flavor)) {
+      if (isConfigPath(workspace, target)) {
         return { allowed: false, reason: "protected_config" };
       }
       const coveredBy = effectiveRoots.find((root) =>

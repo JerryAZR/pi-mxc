@@ -3,27 +3,22 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { getPlatformSupport } from "@microsoft/mxc-sdk/v1";
-import { serializeConfig } from "../src/config.ts";
+import { getConfigPath, serializeConfig } from "../src/config.ts";
 import { createMxcPowerShellOperations } from "../src/shell-operations.ts";
 import {
   createStatusController,
   PI_MXC_STATUS_KEY,
   type StatusWriter,
 } from "../src/status.ts";
+import { detectMxcSupport } from "../src/support.ts";
+import { createWorkspace } from "../src/workspace.ts";
 import { withTempDir } from "./helpers.ts";
 
-function mxcAvailable(): boolean {
-  if (process.platform !== "win32") return false;
-  try {
-    const support = getPlatformSupport();
-    return support.isSupported && support.availableMethods.includes("processcontainer");
-  } catch {
-    return false;
-  }
-}
+const integrationSkip = !(await detectMxcSupport()).supported;
 
-const integrationSkip = !mxcAvailable();
+function configPathFor(projectRoot: string): string {
+  return getConfigPath(createWorkspace({ projectRoot }));
+}
 
 function psLiteral(value: string): string {
   return value.replaceAll("'", "''");
@@ -106,6 +101,8 @@ test(
         const outsideFile = path.join(outsideDir, "outside.txt");
         await fs.mkdir(project);
         await fs.mkdir(outsideDir);
+        const configPath = configPathFor(project);
+        const configName = path.basename(configPath);
 
         const script = [
           "function TryWrite($path, $label) {",
@@ -113,7 +110,7 @@ test(
           "  catch { Write-Output ($label + ':DENIED') }",
           "}",
           "TryWrite 'project.txt' 'PROJECT'",
-          "TryWrite '.pi-mxc.toml' 'CONFIG'",
+          `TryWrite '${psLiteral(configName)}' 'CONFIG'`,
           "TryWrite 'other.toml' 'SIBLING'",
           `TryWrite '${psLiteral(outsideFile)}' 'OUTSIDE'`,
         ].join("\n");
@@ -126,12 +123,12 @@ test(
         assert.match(result.output, /OUTSIDE:DENIED/);
         assert.equal(await fs.stat(path.join(project, "project.txt")).then(() => true, () => false), true);
         assert.equal(await fs.stat(path.join(project, "other.toml")).then(() => true, () => false), true);
-        assert.equal(await fs.stat(path.join(project, ".pi-mxc.toml")).then(() => true, () => false), false);
+        assert.equal(await fs.stat(configPath).then(() => true, () => false), false);
         assert.equal(await fs.stat(outsideFile).then(() => true, () => false), false);
 
         const canonicalOutside = path.join(await fs.realpath(outsideDir), "outside.txt");
         await fs.writeFile(
-          path.join(project, ".pi-mxc.toml"),
+          configPath,
           serializeConfig({ version: 1, whitelist: [canonicalOutside] }),
           "utf8",
         );
@@ -139,7 +136,7 @@ test(
         const reloaded = await runPowerShell(
           project,
           [
-            "Get-Content -LiteralPath '.pi-mxc.toml' -ErrorAction Stop | Out-Null",
+            `Get-Content -LiteralPath '${psLiteral(configName)}' -ErrorAction Stop | Out-Null`,
             "Write-Output 'READ:OK'",
             `try { Set-Content -LiteralPath '${psLiteral(outsideFile)}' -Value 'now' -ErrorAction Stop; Write-Output 'OUTSIDE2:OK' } catch { Write-Output 'OUTSIDE2:DENIED' }`,
           ].join("\n"),
@@ -162,7 +159,7 @@ test(
   { skip: integrationSkip },
   async () => {
     await withTempDir(async (project) => {
-      await fs.writeFile(path.join(project, ".pi-mxc.toml"), "version = 1\nwhitelist = [", "utf8");
+      await fs.writeFile(configPathFor(project), "version = 1\nwhitelist = [", "utf8");
       const status = recordingStatus();
       const result = await runPowerShell(project, "Write-Output 'DEFAULT_OK'", {
         status: status.writer,
@@ -204,7 +201,7 @@ test(
         ].join("\n");
 
         await fs.writeFile(
-          path.join(project, ".pi-mxc.toml"),
+          configPathFor(project),
           serializeConfig({ version: 1, whitelist: [allowedFile, allowedDir] }),
           "utf8",
         );
@@ -268,7 +265,7 @@ test(
   { skip: process.platform !== "win32" },
   async () => {
     await withTempDir(async (project) => {
-      const configPath = path.join(project, ".pi-mxc.toml");
+      const configPath = configPathFor(project);
       await fs.writeFile(configPath, "version = 1\nwhitelist = [", "utf8");
       const statuses: Array<[string, string | undefined]> = [];
       const status = createStatusController();

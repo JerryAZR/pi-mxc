@@ -4,7 +4,7 @@ import {
   getPowerShellConfig,
   type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
-import { cleanEnvironment } from "./policy.ts";
+import { cleanEnvironment } from "./util.ts";
 
 // Our PowerShell command envelope, initially borrowed from pi's built-in
 // backend: force UTF-8 output and compensate for Windows PowerShell 5.1's

@@ -79,7 +79,6 @@ test("tool metadata and schema expose edit_permissions add/remove", () => {
   assert.match(tool.description, /files or directories outside the current working directory and temp directory/);
   assert.match(tool.description, /Choose the appropriate scope/);
   assert.doesNotMatch(tool.description, /narrowest/);
-  assert.doesNotMatch(tool.description, /mxc-config/);
   assert.equal(tool.promptGuidelines, undefined);
   assert.ok(tool.parameters);
 });
@@ -216,7 +215,6 @@ test("tool reports invalid config as an error result", async () => {
     const outside = path.join(base, "outside");
     const workspace = workspaceFor(projectRoot);
     const configPath = getConfigPath(workspace);
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
     const { ctx } = fakeContext(projectRoot, { choice: "allow" });
     const tool = createEditPermissionsTool();

@@ -22,7 +22,15 @@ async function defaultGetPlatformSupport(): Promise<PlatformSupportProbe> {
   return getPlatformSupport();
 }
 
-/** MXC's Windows native stdio range: Node 24.21+ or Node 26.8+. */
+/**
+ * Package "engines.node" declares the SDK-wide floor (>=24.0.0) for every
+ * platform. Windows native stdio additionally requires the narrower range
+ * below; that platform-specific requirement is enforced here rather than in
+ * package.json so non-Windows platforms are not constrained by Windows
+ * transport details.
+ *
+ * MXC's Windows native stdio range: Node 24.21+ or Node 26.8+.
+ */
 function supportsWindowsNodeVersion(version: string): boolean {
   const match = version.match(/^(\d+)\.(\d+)/);
   if (!match) return false;

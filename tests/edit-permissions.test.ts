@@ -498,7 +498,6 @@ test("removing an absent entry reports not_found without writing", async () => {
 test("invalid config blocks add and remove without overwriting the file", async () => {
   await withEnv(async (env) => {
     const configPath = getConfigPath(env.workspace);
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, "version = 1\nwhitelist = [", "utf8");
 
     const addResult = await runAdd(env, [env.outside], { confirm: async () => ({ approved: true }) });

@@ -6,7 +6,7 @@ import {
   type PathFlavor,
 } from "./paths.ts";
 
-/** Normalized session workspace and the hardcoded default writable roots. */
+/** Normalized session workspace; default writable roots live in AccessPolicy. */
 export interface Workspace {
   readonly projectRoot: string;
   readonly cwd: string;

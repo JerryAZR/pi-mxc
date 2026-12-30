@@ -3,12 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-  PI_MXC_STATUS_KEY,
-  registerSessionTools,
-  windowsActiveTools,
-} from "../src/session-tools.ts";
-import { createStatusController } from "../src/status.ts";
+import { registerSessionTools, windowsActiveTools } from "../src/session-tools.ts";
+import { createStatusController, PI_MXC_STATUS_KEY } from "../src/status.ts";
 import { detectMxcSupport } from "../src/support.ts";
 
 test("detectMxcSupport gates Windows by Node version and ProcessContainer", async () => {
@@ -16,7 +12,7 @@ test("detectMxcSupport gates Windows by Node version and ProcessContainer", asyn
     isSupported: true,
     availableMethods: ["processcontainer"],
   });
-  for (const version of ["24.20.9", "25.0.0", "26.7.9", "not-a-version"]) {
+  for (const version of ["24.0.0", "24.20.9", "25.0.0", "26.7.9", "not-a-version"]) {
     const result = await detectMxcSupport("win32", version, {
       getPlatformSupport: () => {
         throw new Error("probe should not run for rejected Node versions");
@@ -134,6 +130,7 @@ test("session_start registers sandboxed powershell and disables bash on supporte
   registerSessionTools(fake.pi, {
     platform: "win32",
     detectSupport: async () => ({ supported: true }),
+    status: createStatusController(),
   });
   await fake.emitSessionStart(ctx);
 
@@ -160,6 +157,7 @@ test("session_start leaves tools unchanged and warns when MXC is unsupported", a
     createPowerShellOperations: () => {
       throw new Error("should not load operations");
     },
+    status: createStatusController(),
   });
   await fake.emitSessionStart(ctx);
 
@@ -197,14 +195,13 @@ test("session_start warns and leaves tools unchanged on non-Windows platforms", 
 
   registerSessionTools(fake.pi, {
     platform: "linux",
-    detectSupport: async () => {
-      throw new Error("should not detect");
-    },
+    status: createStatusController(),
   });
   await fake.emitSessionStart(ctx);
 
   assert.equal(fake.tools.length, 0);
   assert.deepEqual(fake.getActive(), ["read", "bash", "edit", "write"]);
   assert.equal(statuses.length, 1);
+  assert.match(statuses[0]?.[1] ?? "", /not implemented/);
   assert.match(statuses[0]?.[1] ?? "", /not sandboxed/);
 });
