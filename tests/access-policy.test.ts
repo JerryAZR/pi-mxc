@@ -155,7 +155,7 @@ test("nested whitelist entries canonicalize and parent grants keep config protec
   assert.deepEqual(clone.scopes, ["C:\\Work", "D:\\CloneOnly"]);
 });
 
-test("file whitelist entries cover only that exact path", () => {
+test("path grants cover the exact path and reject siblings", () => {
   const workspace = createWorkspace({
     projectRoot: "C:\\Work\\proj",
     tmpDir: "C:\\Temp",

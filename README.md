@@ -52,7 +52,9 @@ By default, sandboxed processes and pi's `write`/`edit` tools may write to:
 - the OS temp directory;
 - any path in the project's granted scopes.
 
-A grant for a **file** covers only that exact path. A grant for a **directory** covers its descendants.
+A grant covers a path region: the granted path and its descendants. While the granted path is a regular file, it behaves like an exact-file grant in practice because files have no descendants.
+
+MXC's filesystem policy only supports path-based grants, with no file-scoped grant kind. As a result, exact-file-only enforcement is not possible at the sandbox level: if a granted regular-file path is later replaced by a directory — or a granted missing path is later created as a directory — its descendants fall under the same grant. pi-mxc does not promise stricter exact-file semantics while MXC has this limitation.
 
 Granted scopes are persisted at:
 
@@ -96,7 +98,7 @@ Behavior:
 - Existing files or directories can be requested.
 - A missing path can be requested if its immediate parent directory exists.
 - The user is prompted for approval; approved access persists.
-- Directories include all descendants. Granting a parent supersedes narrower descendant grants; requesting a child that is already covered by a broader grant is a no-op.
+- A granted path covers that path and all descendants. Granting a parent supersedes narrower descendant grants; requesting a child that is already covered by a broader grant is a no-op.
 - If several requested paths are nested, only the broader scope is presented for approval.
 - The protected `.pi-mxc.toml` path is rejected without prompting.
 
@@ -139,6 +141,7 @@ npm run check
 - Network access is unrestricted by design.
 - When MXC cannot launch, shell commands fall back to unsandboxed local PowerShell instead of being blocked.
 - The config file is project-scoped; approved grants persist, and there are no deny rules or subdirectory carve-outs while a broader grant is active.
+- MXC grants are path-based, not file-scoped. Exact-file-only enforcement is not promised; replacing or creating a granted path as a directory covers its descendants.
 
 ## License
 
