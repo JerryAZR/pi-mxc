@@ -7,10 +7,10 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
 ## What it does
 
 - Runs pi's `powershell` tool inside an MXC ProcessContainer on supported Windows hosts.
-- Guards pi's `write` and `edit` tools so they only touch the project root, the OS temp directory, or explicitly whitelisted paths.
-- Provides an `edit_permissions` tool so the agent can request additional writable paths.
-  - `add` prompts the user for approval and persists approved paths in the project's `.pi-mxc.toml`.
-  - `remove` drops entries without prompting.
+- Guards pi's `write` and `edit` tools so they only touch the project root, the OS temp directory, or explicitly granted paths.
+- Provides `request_write_access` and `revoke_write_access` tools for managing additional writable paths.
+  - `request_write_access` prompts the user for approval and persists approved access in the project's `.pi-mxc.toml`.
+  - `revoke_write_access` removes write access for a path and its descendants without prompting.
 - Protects `.pi-mxc.toml` from modification by both the sandboxed shell and pi's `write`/`edit` tools.
 - Falls back to local PowerShell with a footer warning if MXC cannot launch, rather than blocking work.
 
@@ -22,7 +22,7 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
 - Shell sandboxing is currently implemented on **Windows only**.
   - On supported Windows hosts, `pi-mxc` removes `bash` from the active tools and activates `powershell` (MSYS2/Git Bash cannot run inside MXC ProcessContainer).
   - On other supported/unsupported hosts, the existing shell tools are left unchanged and a footer warning says shell execution is not sandboxed.
-  - The `write`/`edit` guard and `edit_permissions` tool remain active regardless of shell sandbox support.
+  - The `write`/`edit` guard and both permission tools remain active regardless of shell sandbox support.
 
 ## Install
 
@@ -50,11 +50,11 @@ By default, sandboxed processes and pi's `write`/`edit` tools may write to:
 
 - the project root (`cwd`), including all descendants;
 - the OS temp directory;
-- any path in the project whitelist.
+- any path in the project's granted scopes.
 
-A whitelist entry for a **file** covers only that exact path. A whitelist entry for a **directory** covers its descendants.
+A grant for a **file** covers only that exact path. A grant for a **directory** covers its descendants.
 
-The whitelist is stored at:
+Granted scopes are persisted at:
 
 ```text
 <project-root>/.pi-mxc.toml
@@ -70,9 +70,9 @@ whitelist = [
 ]
 ```
 
-All stored paths are absolute. Request new paths through the `edit_permissions` tool rather than editing the file from a sandboxed process.
+All stored paths are absolute. The `whitelist` field name is retained for config compatibility; effective access is the union of default roots and these granted scopes, with nested scopes canonicalized to their broader parent. Request new access through `request_write_access` rather than editing the file from a sandboxed process.
 
-Invalid config is reported in the footer and treated as an empty whitelist while keeping the default project/temp roots writable. It does not widen access.
+Invalid config is reported in the footer and treated as empty while keeping the default project/temp roots writable. It does not widen access.
 
 The config file itself is always read-only to sandboxed processes and blocked by the `write`/`edit` guard.
 
@@ -81,25 +81,37 @@ The config file itself is always read-only to sandboxed processes and blocked by
 - Network access is intentionally unrestricted.
 - Clipboard and synthetic input injection are disabled inside the sandboxed shell.
 
-## Tool: `edit_permissions`
+## Tools
+
+### `request_write_access`
 
 Parameters:
 
 - `paths`: one or more file or directory paths.
-- `action`: `"add"` or `"remove"`.
 - `reason` (optional): shown to the user when requesting access.
 
 Behavior:
 
-- `add`:
-  - Already-allowed paths are a no-op.
-  - Existing files or directories can be requested.
-  - A missing path can be requested if its immediate parent directory exists.
-  - The user is prompted for approval; approved entries are stored permanently.
-  - The protected `.pi-mxc.toml` path is rejected without prompting.
-- `remove`:
-  - Removes matching whitelist entries without approval.
-  - Removing a path that is still covered by a default writable root reports that it remains writable.
+- Already-writable paths are reported as `already writable` and do not prompt.
+- Existing files or directories can be requested.
+- A missing path can be requested if its immediate parent directory exists.
+- The user is prompted for approval; approved access persists.
+- Directories include all descendants. Granting a parent supersedes narrower descendant grants; requesting a child that is already covered by a broader grant is a no-op.
+- If several requested paths are nested, only the broader scope is presented for approval.
+- The protected `.pi-mxc.toml` path is rejected without prompting.
+
+### `revoke_write_access`
+
+Parameters:
+
+- `paths`: one or more file or directory paths.
+
+Behavior:
+
+- Revokes write access for the requested path and descendants without approval.
+- If a path is only writable through a broader grant, reports `covered_by_ancestor` and does not remove the broader grant; revoke that ancestor explicitly instead.
+- Default writable roots cannot be revoked. Revoking a path under a default root reports `permanently writable`; revoking an ancestor containing a default root reports `partially revoked` with the remaining writable roots.
+- Repeating a revocation is idempotent.
 
 ## Status messages
 
@@ -126,7 +138,7 @@ npm run check
 - `bash` is disabled on supported Windows hosts because MSYS2/Git Bash cannot run under MXC ProcessContainer; `powershell` is used instead.
 - Network access is unrestricted by design.
 - When MXC cannot launch, shell commands fall back to unsandboxed local PowerShell instead of being blocked.
-- The config file is project-scoped; there is no scope concept for whitelist additions, and approved additions persist.
+- The config file is project-scoped; approved grants persist, and there are no deny rules or subdirectory carve-outs while a broader grant is active.
 
 ## License
 

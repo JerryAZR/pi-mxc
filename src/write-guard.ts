@@ -47,10 +47,10 @@ export async function guardWriteOrEditToolCall(
   if (!access.allowed) {
     const reason =
       access.reason === "protected_config"
-        ? "The pi-mxc config file is managed; use edit_permissions to change permissions."
+        ? "The pi-mxc config file is managed and cannot be modified."
         : resolved.issues.length > 0
-          ? `Write access to ${target} is not allowed; use edit_permissions to request access. Config error: ${summarizeConfigIssues(resolved.issues)}`
-          : `Write access to ${target} is not allowed; use edit_permissions to request access.`;
+          ? `Write access to ${target} is not allowed; use request_write_access to request access. Config error: ${summarizeConfigIssues(resolved.issues)}`
+          : `Write access to ${target} is not allowed; use request_write_access to request access.`;
     return { block: true, reason };
   }
 

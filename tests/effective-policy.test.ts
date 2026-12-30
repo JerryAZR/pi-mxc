@@ -9,8 +9,14 @@ import { withTempDir } from "./helpers.ts";
 
 test("resolveEffectivePolicy builds a policy from valid config", async () => {
   await withTempDir(async (dir) => {
-    const workspace = createWorkspace({ projectRoot: dir });
-    const allowed = path.join(dir, "allowed.txt");
+    const project = path.join(dir, "project");
+    const tmp = path.join(dir, "tmp");
+    const outside = path.join(dir, "outside");
+    await fs.mkdir(project);
+    await fs.mkdir(tmp);
+    await fs.mkdir(outside);
+    const workspace = createWorkspace({ projectRoot: project, tmpDir: tmp });
+    const allowed = path.join(outside, "allowed.txt");
     await saveConfig(workspace, { version: 1, whitelist: [allowed] });
 
     const resolved = await resolveEffectivePolicy(workspace);
@@ -42,6 +48,42 @@ test("resolveEffectivePolicy reports invalid config and uses default writable ro
       allowed: false,
       reason: "outside_writable_roots",
     });
+  });
+});
+
+test("resolveEffectivePolicy canonicalizes nested and default-covered whitelist entries", async () => {
+  await withTempDir(async (dir) => {
+    const project = path.join(dir, "project");
+    const tmp = path.join(dir, "tmp");
+    const outside = path.join(dir, "outside");
+    const child = path.join(outside, "child");
+    await fs.mkdir(project);
+    await fs.mkdir(tmp);
+    await fs.mkdir(outside);
+    await fs.mkdir(child);
+    const workspace = createWorkspace({ projectRoot: project, tmpDir: tmp });
+    await saveConfig(workspace, {
+      version: 1,
+      whitelist: [child, outside, path.join(project, "ignored"), path.join(tmp, "also-ignored")],
+    });
+
+    const resolved = await resolveEffectivePolicy(workspace);
+
+    assert.deepEqual(resolved.issues, []);
+    assert.deepEqual(resolved.policy.whitelist, [outside]);
+    assert.deepEqual(resolved.policy.checkWritable(path.join(child, "file.txt")), {
+      allowed: true,
+      coveredBy: outside,
+    });
+    assert.deepEqual(resolved.policy.findCoverage(child), {
+      scope: outside,
+      kind: "grant",
+      relation: "ancestor",
+    });
+    assert.deepEqual(
+      resolved.policy.findDescendantScopes(outside),
+      [],
+    );
   });
 });
 

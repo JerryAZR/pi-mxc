@@ -1,27 +1,27 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createApprovalFn } from "./approval.ts";
 import {
-  EDIT_PERMISSIONS_ACTIONS,
-  editPermissions,
-  type AddPathOutcome,
-  type EditPermissionsAction,
-  type EditPermissionsResult,
-  type RemovePathOutcome,
-} from "./edit-permissions.ts";
+  requestWriteScopes,
+  revokeWriteScopes,
+  type ConfigErrorResult,
+  type RequestWriteAccessOutcome,
+  type RequestWriteAccessResult,
+  type RevokeWriteAccessOutcome,
+  type RevokeWriteAccessResult,
+} from "./permissions.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
-export const EDIT_PERMISSIONS_TOOL_NAME = "edit_permissions";
+export const REQUEST_WRITE_ACCESS_TOOL_NAME = "request_write_access";
+export const REVOKE_WRITE_ACCESS_TOOL_NAME = "revoke_write_access";
 
-const editPermissionsSchema = Type.Object({
-  paths: Type.Array(Type.String(), {
-    minItems: 1,
-    description: "File or directory paths to add or remove.",
-  }),
-  action: StringEnum(EDIT_PERMISSIONS_ACTIONS, {
-    description: '"add" requests access; "remove" drops entries.',
-  }),
+const pathsSchema = Type.Array(Type.String(), {
+  minItems: 1,
+  description: "File or directory paths.",
+});
+
+const requestWriteAccessSchema = Type.Object({
+  paths: pathsSchema,
   reason: Type.Optional(
     Type.String({
       description: "Shown to the user when requesting approval.",
@@ -29,94 +29,157 @@ const editPermissionsSchema = Type.Object({
   ),
 });
 
-function describeAddOutcome(outcome: AddPathOutcome): string {
+const revokeWriteAccessSchema = Type.Object({
+  paths: pathsSchema,
+});
+
+function formatConfigError(result: ConfigErrorResult): string {
+  if (result.issues.length === 1) {
+    const issue = result.issues[0]!;
+    return `Config error: [${issue.code}] ${issue.message}`;
+  }
+  return [
+    "Config error:",
+    ...result.issues.map((issue) => `- [${issue.code}] ${issue.message}`),
+  ].join("\n");
+}
+
+function formatRequestOutcome(outcome: RequestWriteAccessOutcome): string {
   switch (outcome.status) {
-    case "added":
-      return "added";
-    case "already_allowed":
-      return `already allowed (covered by ${outcome.coveredBy})`;
+    case "granted": {
+      if (outcome.coveredBy !== undefined) {
+        return `- ${outcome.path}: granted (via ${outcome.coveredBy})`;
+      }
+      const superseded = outcome.supersededScopes?.length
+        ? ` (supersedes ${outcome.supersededScopes.join(", ")})`
+        : "";
+      return `- ${outcome.path}: granted${superseded}`;
+    }
+    case "already_writable":
+      return `- ${outcome.path}: already writable${
+        outcome.coveredBy !== undefined ? ` (covered by ${outcome.coveredBy})` : ""
+      }`;
     case "rejected":
-      return `rejected (${outcome.reason})`;
+      return `- ${outcome.path}: rejected (${outcome.reason ?? "unknown reason"})`;
     case "denied":
-      return `denied (${outcome.reason})`;
+      return `- ${outcome.path}: denied (${outcome.reason ?? "unknown reason"})`;
   }
 }
 
-function describeRemoveOutcome(outcome: RemovePathOutcome): string {
-  switch (outcome.status) {
-    case "removed":
-      return outcome.stillWritableByDefault !== undefined
-        ? `removed (still writable by default: ${outcome.stillWritableByDefault})`
-        : "removed";
-    case "not_found":
-      return `not in whitelist (${outcome.reason})`;
-    case "rejected":
-      return `rejected (${outcome.reason})`;
-  }
-}
-
-function formatResult(result: EditPermissionsResult): string {
-  if (!result.ok) {
-    if (result.issues.length === 1) {
-      const issue = result.issues[0]!;
-      return `Config error: [${issue.code}] ${issue.message}`;
-    }
-    return [
-      "Config error:",
-      ...result.issues.map((issue) => `- [${issue.code}] ${issue.message}`),
-    ].join("\n");
-  }
-
-  const lines: string[] = [];
-  if (result.outcomes.length === 0) {
-    lines.push("No paths processed.");
-  } else if (result.action === "add") {
-    for (const outcome of result.outcomes) {
-      lines.push(`- ${outcome.path}: ${describeAddOutcome(outcome)}`);
-    }
-  } else {
-    for (const outcome of result.outcomes) {
-      lines.push(`- ${outcome.path}: ${describeRemoveOutcome(outcome)}`);
-    }
-  }
-
-  if (result.action === "add" && result.approvalNote !== undefined) {
+function formatRequestResult(result: RequestWriteAccessResult): string {
+  if (!result.ok) return formatConfigError(result);
+  const lines =
+    result.outcomes.length === 0
+      ? ["No paths processed."]
+      : result.outcomes.map(formatRequestOutcome);
+  if (result.approvalNote !== undefined) {
     lines.push(`User note: ${JSON.stringify(result.approvalNote)}`);
   }
   return lines.join("\n");
 }
 
-function resultIsError(result: EditPermissionsResult): boolean {
+function requestResultIsError(result: RequestWriteAccessResult): boolean {
   if (!result.ok) return true;
   return result.outcomes.some(
     (outcome) => outcome.status === "rejected" || outcome.status === "denied",
   );
 }
 
-export function createEditPermissionsTool() {
+function formatRevokeOutcome(outcome: RevokeWriteAccessOutcome): string {
+  switch (outcome.status) {
+    case "revoked": {
+      const removed = outcome.removedScopes?.length
+        ? ` (removed ${outcome.removedScopes.join(", ")})`
+        : "";
+      return `- ${outcome.path}: revoked${removed}`;
+    }
+    case "already_revoked":
+      return `- ${outcome.path}: already not writable${
+        outcome.reason !== undefined ? ` (${outcome.reason})` : ""
+      }`;
+    case "covered_by_ancestor":
+      return `- ${outcome.path}: still writable via ${outcome.coveredBy}; revoke ${outcome.coveredBy} to remove access`;
+    case "permanently_writable":
+      return `- ${outcome.path}: still writable via ${outcome.coveredBy} (default writable root); cannot be revoked`;
+    case "partially_revoked": {
+      const removed = outcome.removedScopes?.length
+        ? ` (removed ${outcome.removedScopes.join(", ")})`
+        : "";
+      const remaining = outcome.remainingWritableRoots?.join(", ") ?? "";
+      return `- ${outcome.path}: partially revoked${removed}; still writable: ${remaining}`;
+    }
+    case "rejected":
+      return `- ${outcome.path}: rejected (${outcome.reason ?? "unknown reason"})`;
+  }
+}
+
+function formatRevokeResult(result: RevokeWriteAccessResult): string {
+  if (!result.ok) return formatConfigError(result);
+  return result.outcomes.length === 0
+    ? "No paths processed."
+    : result.outcomes.map(formatRevokeOutcome).join("\n");
+}
+
+function revokeResultIsError(result: RevokeWriteAccessResult): boolean {
+  if (!result.ok) return true;
+  return result.outcomes.some(
+    (outcome) =>
+      outcome.status === "rejected" ||
+      outcome.status === "covered_by_ancestor" ||
+      outcome.status === "permanently_writable" ||
+      outcome.status === "partially_revoked",
+  );
+}
+
+export function createRequestWriteAccessTool() {
   return defineTool({
-    name: EDIT_PERMISSIONS_TOOL_NAME,
-    label: "Edit permissions",
+    name: REQUEST_WRITE_ACCESS_TOOL_NAME,
+    label: "Request write access",
     description:
-      "Request write access to files or directories outside the current working directory and temp directory. Choose the appropriate scope; adding prompts the user for approval; removing does not.",
-    promptSnippet: "Request write access to files or directories outside cwd and temp directory",
-    parameters: editPermissionsSchema,
+      "Request write access to files or directories outside the current working directory and temp directory. Choose the appropriate scope; directories include all descendants. Requires user approval.",
+    promptSnippet: "Request write access to files or directories",
+    parameters: requestWriteAccessSchema,
     executionMode: "sequential",
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const workspace = await resolveProjectWorkspace(ctx.cwd);
-      const result = await editPermissions({
+      const confirmApproval = createApprovalFn(ctx, signal);
+      const result = await requestWriteScopes({
         workspace,
         paths: params.paths,
-        action: params.action as EditPermissionsAction,
-        reason: params.reason,
-        signal,
-        confirmApproval: createApprovalFn(ctx, signal),
+        ...(params.reason !== undefined ? { reason: params.reason } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+        ...(confirmApproval !== undefined ? { confirmApproval } : {}),
       });
 
       return {
-        content: [{ type: "text", text: formatResult(result) }],
+        content: [{ type: "text", text: formatRequestResult(result) }],
         details: result,
-        ...(resultIsError(result) ? { isError: true } : {}),
+        ...(requestResultIsError(result) ? { isError: true } : {}),
+      };
+    },
+  });
+}
+
+export function createRevokeWriteAccessTool() {
+  return defineTool({
+    name: REVOKE_WRITE_ACCESS_TOOL_NAME,
+    label: "Revoke write access",
+    description:
+      "Revoke write access to files or directories and their descendants. Reports access that cannot be revoked or remains writable.",
+    promptSnippet: "Revoke write access to files or directories",
+    parameters: revokeWriteAccessSchema,
+    executionMode: "sequential",
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const workspace = await resolveProjectWorkspace(ctx.cwd);
+      const result = await revokeWriteScopes({
+        workspace,
+        paths: params.paths,
+      });
+
+      return {
+        content: [{ type: "text", text: formatRevokeResult(result) }],
+        details: result,
+        ...(revokeResultIsError(result) ? { isError: true } : {}),
       };
     },
   });

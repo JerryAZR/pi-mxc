@@ -12,7 +12,7 @@ import { errorMessage } from "./util.ts";
 import type { Workspace } from "./workspace.ts";
 
 export const CONFIG_HEADER =
-  "# Managed by pi-mxc. Use the edit_permissions tool to change this file.";
+  "# Managed by pi-mxc. Use request_write_access and revoke_write_access to change this file.";
 export const CONFIG_VERSION = 1 as const;
 
 export interface MxcConfig {

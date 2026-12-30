@@ -80,7 +80,7 @@ test("blocks write/edit outside the project and temp directories", async () => {
       const result = await guardWriteOrEditToolCall(event, context(env.project));
       assert.equal(result?.block, true);
       assert.match(result?.reason ?? "", /not allowed/);
-      assert.match(result?.reason ?? "", /edit_permissions/);
+      assert.match(result?.reason ?? "", /request_write_access/);
     }
   } finally {
     env.cleanup();
@@ -129,7 +129,7 @@ test("blocks writes to the protected pi-mxc config file", async () => {
     for (const event of [writeEvent(configPath), editEvent(configPath)]) {
       const result = await guardWriteOrEditToolCall(event, context(env.project));
       assert.equal(result?.block, true);
-      assert.match(result?.reason ?? "", /config file is managed/);
+      assert.match(result?.reason ?? "", /config file is managed and cannot be modified/);
     }
   } finally {
     env.cleanup();

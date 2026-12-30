@@ -27,7 +27,7 @@ async function findNearestExistingAncestor(target: string): Promise<string | und
 }
 
 /**
- * Validate a writable whitelist target. Existing files and directories, and
+ * Validate a writable target. Existing files and directories, and
  * nonexistent paths whose immediate parent exists, are accepted.
  */
 export async function validateWritableTarget(

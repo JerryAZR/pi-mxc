@@ -2,10 +2,13 @@ import type { FilesystemPolicy } from "@microsoft/mxc-sdk/v1";
 import { getConfigPath, isConfigPath } from "./config.ts";
 import {
   dedupePaths,
-  isPathWithin,
   type PathFlavor,
 } from "./paths.ts";
 import type { Workspace } from "./workspace.ts";
+import {
+  createWriteScopeSet,
+  type ScopeCoverage,
+} from "./write-scopes.ts";
 
 export type WriteDenialReason = "protected_config" | "outside_writable_roots";
 
@@ -16,6 +19,8 @@ export type WritableAccess =
 export interface AccessPolicy {
   readonly workspace: Workspace;
   readonly whitelist: readonly string[];
+  findCoverage(target: string): ScopeCoverage | undefined;
+  findDescendantScopes(target: string): string[];
   checkWritable(target: string): WritableAccess;
   toMxcFilesystemPolicy(): FilesystemPolicy;
 }
@@ -33,21 +38,19 @@ function readOnlyRootsForFlavor(flavor: PathFlavor): string[] {
 
 /**
  * Single source of truth for filesystem write access. Queries decide one
- * target for write/edit/edit_permissions; export produces the MXC policy lists.
+ * target for write/edit/request_write_access; export produces the MXC policy
+ * lists.
  */
 export function createAccessPolicy(
   workspace: Workspace,
   whitelist: readonly string[],
 ): AccessPolicy {
-  const policyWhitelist = [...whitelist];
+  const scopeSet = createWriteScopeSet(workspace, whitelist);
   const configPath = getConfigPath(workspace);
-  const effectiveRoots = dedupePaths(
-    [workspace.projectRoot, workspace.tmpDir, ...policyWhitelist],
+  const readwritePaths = dedupePaths(
+    [...scopeSet.defaultRoots, ...scopeSet.scopes],
     workspace.flavor,
-  );
-  const readwritePaths = effectiveRoots.filter(
-    (root) => !isConfigPath(workspace, root),
-  );
+  ).filter((root) => !isConfigPath(workspace, root));
   const readonlyPaths = dedupePaths(
     [...readOnlyRootsForFlavor(workspace.flavor), configPath],
     workspace.flavor,
@@ -55,17 +58,22 @@ export function createAccessPolicy(
 
   return {
     workspace,
-    whitelist: policyWhitelist,
+    whitelist: scopeSet.scopes,
+    findCoverage(target) {
+      return scopeSet.findCoverage(target);
+    },
+    findDescendantScopes(target) {
+      return scopeSet.findDescendantScopes(target);
+    },
     checkWritable(target) {
       if (isConfigPath(workspace, target)) {
         return { allowed: false, reason: "protected_config" };
       }
-      const coveredBy = effectiveRoots.find((root) =>
-        isPathWithin(root, target, workspace.flavor),
-      );
-      return coveredBy === undefined
-        ? { allowed: false, reason: "outside_writable_roots" }
-        : { allowed: true, coveredBy };
+      const coverage = scopeSet.findCoverage(target);
+      if (coverage === undefined) {
+        return { allowed: false, reason: "outside_writable_roots" };
+      }
+      return { allowed: true, coveredBy: coverage.scope };
     },
     toMxcFilesystemPolicy() {
       return {

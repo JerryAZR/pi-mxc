@@ -119,6 +119,37 @@ test("query and export agree on writable, protected, and denied paths", () => {
   assert.ok(!writableRoots.some((root) => isSamePath(root, configPath, workspace.flavor)));
 });
 
+test("nested whitelist entries canonicalize and parent grants keep config protected", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  const child = "D:\\Shared\\child";
+  const policy = createAccessPolicy(workspace, [child, "D:\\Shared"]);
+
+  assert.deepEqual(policy.whitelist, ["D:\\Shared"]);
+  assert.deepEqual(policy.findCoverage(child), {
+    scope: "D:\\Shared",
+    kind: "grant",
+    relation: "ancestor",
+  });
+  assert.deepEqual(policy.checkWritable(child), {
+    allowed: true,
+    coveredBy: "D:\\Shared",
+  });
+
+  const parentGrant = createAccessPolicy(workspace, ["C:\\Work"]);
+  assert.deepEqual(parentGrant.checkWritable("C:\\Work\\other\\file"), {
+    allowed: true,
+    coveredBy: "C:\\Work",
+  });
+  assert.deepEqual(parentGrant.checkWritable(getConfigPath(workspace)), {
+    allowed: false,
+    reason: "protected_config",
+  });
+});
+
 test("file whitelist entries cover only that exact path", () => {
   const workspace = createWorkspace({
     projectRoot: "C:\\Work\\proj",

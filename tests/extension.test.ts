@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import extension from "../index.ts";
 
-test("extension registers the edit_permissions tool and write/edit guard", () => {
+test("extension registers the permission tools and write/edit guard", () => {
   const registered: unknown[] = [];
   const handlers = new Map<string, Function[]>();
   const pi = {
@@ -18,8 +18,10 @@ test("extension registers the edit_permissions tool and write/edit guard", () =>
 
   extension(pi);
 
-  assert.equal(registered.length, 1);
-  assert.equal((registered[0] as { name?: string }).name, "edit_permissions");
+  assert.deepEqual(
+    registered.map((tool) => (tool as { name?: string }).name),
+    ["request_write_access", "revoke_write_access"],
+  );
   assert.equal(handlers.get("tool_call")?.length, 1);
   assert.equal(handlers.get("session_start")?.length, 1);
   assert.equal(handlers.get("session_shutdown")?.length, 1);
