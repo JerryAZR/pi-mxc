@@ -3,17 +3,14 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { getPlatformSupport, run } from "@microsoft/mxc-sdk/v1";
-import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
-import { createAccessPolicy } from "../src/access-policy.ts";
+import { getPlatformSupport } from "@microsoft/mxc-sdk/v1";
 import { serializeConfig } from "../src/config.ts";
-import { compilePolicy } from "../src/policy.ts";
+import { createMxcPowerShellOperations } from "../src/shell-operations.ts";
 import {
-  buildPowerShellCommand,
-  createMxcPowerShellOperations,
-} from "../src/shell-operations.ts";
-import type { StatusWriter } from "../src/status.ts";
-import { createResolvedWorkspace } from "../src/workspace.ts";
+  createStatusController,
+  PI_MXC_STATUS_KEY,
+  type StatusWriter,
+} from "../src/status.ts";
 import { withTempDir } from "./helpers.ts";
 
 function mxcAvailable(): boolean {
@@ -66,30 +63,6 @@ async function runPowerShell(
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
   });
   return { exitCode: result.exitCode, output: Buffer.concat(chunks).toString("utf8") };
-}
-
-async function runInPolicy(
-  project: string,
-  tmpDir: string,
-  whitelist: string[],
-  script: string,
-): Promise<{ exitCode: number | null; output: string }> {
-  const workspace = await createResolvedWorkspace({
-    projectRoot: project,
-    tmpDir,
-  });
-  const policy = createAccessPolicy(workspace, whitelist);
-  const request = compilePolicy({
-    policy,
-    command: buildPowerShellCommand(script, getPowerShellConfig()),
-    environment: process.env,
-    timeoutMs: 15_000,
-  });
-  const result = await run(request);
-  return {
-    exitCode: result.exitCode,
-    output: `${result.stdout}${result.stderr}`,
-  };
 }
 
 test(
@@ -210,9 +183,8 @@ test(
     await withTempDir(
       async (base) => {
         const project = path.join(base, "project");
-        const temp = path.join(base, "temp");
         const outside = path.join(base, "outside");
-        await Promise.all([fs.mkdir(project), fs.mkdir(temp), fs.mkdir(outside)]);
+        await Promise.all([fs.mkdir(project), fs.mkdir(outside)]);
         const allowedFile = path.join(outside, "allowed.txt");
         const siblingFile = path.join(outside, "sibling.txt");
         const allowedDir = path.join(outside, "allowed-dir");
@@ -231,12 +203,12 @@ test(
           `TryWrite '${psLiteral(unlistedFile)}' 'UNLISTED'`,
         ].join("\n");
 
-        const result = await runInPolicy(
-          project,
-          temp,
-          [allowedFile, allowedDir],
-          script,
+        await fs.writeFile(
+          path.join(project, ".pi-mxc.toml"),
+          serializeConfig({ version: 1, whitelist: [allowedFile, allowedDir] }),
+          "utf8",
         );
+        const result = await runPowerShell(project, script);
         assert.equal(result.exitCode, 0);
         assert.match(result.output, /FILE:OK/);
         assert.match(result.output, /SIBLING:DENIED/);
@@ -287,6 +259,50 @@ test(
         runPowerShell(project, "Write-Output never", { signal: preAborted.signal }),
         (error: unknown) => error instanceof Error && error.message === "aborted",
       );
+    });
+  },
+);
+
+test(
+  "shell orchestration clears config and sandbox issues as they resolve",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await withTempDir(async (project) => {
+      const configPath = path.join(project, ".pi-mxc.toml");
+      await fs.writeFile(configPath, "version = 1\nwhitelist = [", "utf8");
+      const statuses: Array<[string, string | undefined]> = [];
+      const status = createStatusController();
+      status.bind({
+        setStatus(key: string, text: string | undefined) {
+          statuses.push([key, text]);
+        },
+      });
+      let failSpawn = true;
+      const fakeProcess = {
+        standardOutput: null,
+        standardError: null,
+        wait: async () => ({ exitCode: 0, timedOut: false }),
+        kill() {},
+        dispose() {},
+      };
+      const operations = createMxcPowerShellOperations({
+        status,
+        spawn: async () => {
+          if (failSpawn) throw new Error("mxc down");
+          return fakeProcess;
+        },
+        localOperations: {
+          exec: async () => ({ exitCode: 0 }),
+        },
+      });
+
+      await operations.exec("cmd", project, { onData() {}, env: process.env });
+      assert.match(statuses.at(-1)?.[1] ?? "", /PowerShell is unsandboxed/);
+
+      await fs.writeFile(configPath, "version = 1\nwhitelist = []\n", "utf8");
+      failSpawn = false;
+      await operations.exec("cmd", project, { onData() {}, env: process.env });
+      assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
     });
   },
 );

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAccessPolicy } from "../src/access-policy.ts";
+import { isPathWithin, isSamePath } from "../src/paths.ts";
 import { createWorkspace } from "../src/workspace.ts";
 
 test("createAccessPolicy dedupes defaults and whitelist in its export", () => {
@@ -70,6 +71,51 @@ test("checkWritable protects the pi-mxc config file", () => {
   const exported = withConfigInWhitelist.toMxcFilesystemPolicy();
   assert.ok(!exported.readwritePaths?.includes(configPath));
   assert.ok(exported.readonlyPaths?.includes(configPath));
+});
+
+test("query and export agree on writable, protected, and denied paths", () => {
+  const workspace = createWorkspace({
+    projectRoot: "C:\\Work\\proj",
+    tmpDir: "C:\\Temp",
+    flavor: "windows",
+  });
+  const whitelistedFile = "D:\\Shared\\config.toml";
+  const whitelistedDir = "E:\\SharedDir";
+  const configPath = "C:\\Work\\proj\\.pi-mxc.toml";
+  const policy = createAccessPolicy(workspace, [whitelistedFile, whitelistedDir, configPath]);
+  const exported = policy.toMxcFilesystemPolicy();
+  const writableRoots = exported.readwritePaths ?? [];
+  const readonlyRoots = exported.readonlyPaths ?? [];
+
+  for (const target of [
+    "C:\\Work\\proj\\src\\file.ts",
+    "c:\\temp\\scratch.txt",
+    whitelistedFile,
+    "E:\\SharedDir\\child.txt",
+  ]) {
+    const access = policy.checkWritable(target);
+    assert.equal(access.allowed, true, target);
+    if (!access.allowed) continue;
+    assert.ok(
+      writableRoots.some(
+        (root) =>
+          isSamePath(root, access.coveredBy, workspace.flavor) &&
+          isPathWithin(root, target, workspace.flavor),
+      ),
+      target,
+    );
+  }
+
+  const denied = "F:\\Outside\\file.txt";
+  assert.equal(policy.checkWritable(denied).allowed, false);
+  assert.ok(!writableRoots.some((root) => isPathWithin(root, denied, workspace.flavor)));
+
+  assert.deepEqual(policy.checkWritable(configPath), {
+    allowed: false,
+    reason: "protected_config",
+  });
+  assert.ok(readonlyRoots.some((root) => isSamePath(root, configPath, workspace.flavor)));
+  assert.ok(!writableRoots.some((root) => isSamePath(root, configPath, workspace.flavor)));
 });
 
 test("file whitelist entries cover only that exact path", () => {

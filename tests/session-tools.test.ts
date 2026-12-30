@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, PowerShellOperations } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   PI_MXC_STATUS_KEY,
   registerSessionTools,
   windowsActiveTools,
 } from "../src/session-tools.ts";
+import { createStatusController } from "../src/status.ts";
 import { detectMxcSupport } from "../src/support.ts";
 
 test("detectMxcSupport gates Windows by Node version and ProcessContainer", async () => {
@@ -129,14 +130,10 @@ function makeFakeContext() {
 test("session_start registers sandboxed powershell and disables bash on supported Windows", async () => {
   const fake = makeFakePi(["read", "bash", "edit", "write"]);
   const { ctx, statuses } = makeFakeContext();
-  const operations: PowerShellOperations = {
-    exec: async () => ({ exitCode: 0 }),
-  };
 
   registerSessionTools(fake.pi, {
     platform: "win32",
     detectSupport: async () => ({ supported: true }),
-    createPowerShellOperations: () => operations,
   });
   await fake.emitSessionStart(ctx);
 
@@ -172,6 +169,26 @@ test("session_start leaves tools unchanged and warns when MXC is unsupported", a
   assert.equal(statuses[0]?.[0], PI_MXC_STATUS_KEY);
   assert.match(statuses[0]?.[1] ?? "", /PSEC missing/);
   assert.match(statuses[0]?.[1] ?? "", /not sandboxed/);
+});
+
+test("session_shutdown detaches the shared status controller", async () => {
+  const status = createStatusController();
+  const fake = makeFakePi(["read", "bash", "edit", "write"]);
+  const { ctx, statuses } = makeFakeContext();
+
+  registerSessionTools(fake.pi, {
+    platform: "win32",
+    detectSupport: async () => ({ supported: false, reason: "PSEC missing" }),
+    status,
+  });
+  await fake.emitSessionStart(ctx);
+  assert.equal(statuses.length, 1);
+
+  await fake.emitSessionShutdown(ctx);
+  const countAfterShutdown = statuses.length;
+  status.setIssue("config", "late issue");
+  status.clearAll();
+  assert.equal(statuses.length, countAfterShutdown);
 });
 
 test("session_start warns and leaves tools unchanged on non-Windows platforms", async () => {
