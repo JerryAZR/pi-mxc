@@ -2,6 +2,7 @@ import {
   dedupePaths,
   isPathWithin,
   isSamePath,
+  isStrictPathWithin,
   normalizeStoredAbsolutePath,
   type PathFlavor,
 } from "./paths.ts";
@@ -43,7 +44,6 @@ export interface RemoveScopeResult {
 }
 
 export interface WriteScopeSet {
-  readonly workspace: Workspace;
   readonly defaultRoots: readonly string[];
   /** Canonical persistent writable scopes (no duplicates or nested scopes). */
   readonly scopes: readonly string[];
@@ -55,6 +55,7 @@ export interface WriteScopeSet {
   findDescendantScopes(target: string): string[];
   addScope(target: string): AddScopeResult;
   removeScope(target: string): RemoveScopeResult;
+  clone(): WriteScopeSet;
 }
 
 /**
@@ -98,10 +99,7 @@ export function createWriteScopeSet(
 
   const findDescendantScopes = (rawTarget: string): string[] => {
     const target = normalize(rawTarget);
-    return scopes.filter(
-      (scope) =>
-        !isSamePath(scope, target, flavor) && isPathWithin(target, scope, flavor),
-    );
+    return scopes.filter((scope) => isStrictPathWithin(target, scope, flavor));
   };
 
   const addScope = (rawTarget: string): AddScopeResult => {
@@ -123,12 +121,15 @@ export function createWriteScopeSet(
   const removeScope = (rawTarget: string): RemoveScopeResult => {
     const target = normalize(rawTarget);
     const coverage = findCoverage(target);
+    const remainingDefaultRoots = defaultRoots.filter((root) =>
+      isStrictPathWithin(target, root, flavor),
+    );
     if (coverage?.kind === "default") {
       return {
         status: "covered_by_default",
         coverage,
         removedScopes: [],
-        remainingDefaultRoots: [],
+        remainingDefaultRoots,
       };
     }
     if (coverage?.kind === "grant" && coverage.relation === "ancestor") {
@@ -136,7 +137,7 @@ export function createWriteScopeSet(
         status: "covered_by_ancestor",
         coverage,
         removedScopes: [],
-        remainingDefaultRoots: [],
+        remainingDefaultRoots,
       };
     }
 
@@ -148,11 +149,6 @@ export function createWriteScopeSet(
       scopes = scopes.filter((scope) => !removedKeys.has(scope));
     }
 
-    const remainingDefaultRoots = defaultRoots.filter(
-      (root) =>
-        !isSamePath(root, target, flavor) && isPathWithin(target, root, flavor),
-    );
-
     return {
       status: removedScopes.length > 0 ? "removed" : "already_removed",
       removedScopes,
@@ -161,7 +157,6 @@ export function createWriteScopeSet(
   };
 
   const set: WriteScopeSet = {
-    workspace,
     defaultRoots,
     get scopes() {
       return [...scopes];
@@ -170,6 +165,9 @@ export function createWriteScopeSet(
     findDescendantScopes,
     addScope,
     removeScope,
+    clone() {
+      return createWriteScopeSet(workspace, scopes);
+    },
   };
 
   for (const rawScope of rawScopes) {

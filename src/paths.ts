@@ -69,6 +69,18 @@ export function isSamePath(
   return comparisonKey(left, flavor) === comparisonKey(right, flavor);
 }
 
+/** True when `child` is strictly below `parent` (not equal). */
+export function isStrictPathWithin(
+  parent: string,
+  child: string,
+  flavor: PathFlavor = currentPathFlavor(),
+): boolean {
+  return (
+    !isSamePath(parent, child, flavor) &&
+    isPathWithin(parent, child, flavor)
+  );
+}
+
 /** True when `child` is `parent` itself or a descendant of `parent`. */
 export function isPathWithin(
   parent: string,

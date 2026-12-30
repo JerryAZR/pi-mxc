@@ -413,6 +413,43 @@ test("granting a parent replaces existing descendant grants", async () => {
   });
 });
 
+test("approved broader grant updates coveredBy of already-writable requested descendants", async () => {
+  await withEnv(async (env) => {
+    const child = path.join(env.outside, "child");
+    fs.mkdirSync(child);
+    await saveConfig(env.workspace, { version: 1, whitelist: [child] });
+
+    const result = await runRequest(env, [child, env.outside], {
+      confirm: async () => ({ approved: true }),
+    });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.outcomes, [
+      {
+        path: child,
+        status: "already_writable",
+        coveredBy: env.outside,
+      },
+      {
+        path: env.outside,
+        status: "granted",
+        supersededScopes: [child],
+      },
+    ]);
+    assert.deepEqual(await configWhitelist(env), [env.outside]);
+  });
+});
+
+test("empty request and revoke path lists are no-ops", async () => {
+  await withEnv(async (env) => {
+    const requested = await runRequest(env, []);
+    assert.deepEqual(requested, { ok: true, outcomes: [] });
+    const revoked = await runRevoke(env, []);
+    assert.deepEqual(revoked, { ok: true, outcomes: [] });
+    assert.equal(fs.existsSync(getConfigPath(env.workspace)), false);
+  });
+});
+
 test("requesting a child under an existing parent grant is a no-op", async () => {
   await withEnv(async (env) => {
     const child = path.join(env.outside, "child");

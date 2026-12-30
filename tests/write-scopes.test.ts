@@ -208,6 +208,37 @@ test("removeScope refuses when a default root covers the target", () => {
   });
 });
 
+test("removeScope reports residual default roots on refusal statuses", () => {
+  const ancestorWorkspace = posixWorkspace("/work/team/repo", "/tmp");
+  const ancestorSet = createWriteScopeSet(ancestorWorkspace, ["/work"]);
+  assert.deepEqual(ancestorSet.removeScope("/work/team"), {
+    status: "covered_by_ancestor",
+    coverage: { scope: "/work", kind: "grant", relation: "ancestor" },
+    removedScopes: [],
+    remainingDefaultRoots: ["/work/team/repo"],
+  });
+
+  const nestedDefaults = createWriteScopeSet(
+    posixWorkspace("/work/team", "/work/team/tmp"),
+  );
+  assert.deepEqual(nestedDefaults.removeScope("/work/team"), {
+    status: "covered_by_default",
+    coverage: { scope: "/work/team", kind: "default", relation: "exact" },
+    removedScopes: [],
+    remainingDefaultRoots: ["/work/team/tmp"],
+  });
+});
+
+test("clone creates an independent scope set", () => {
+  const original = createWriteScopeSet(posixWorkspace(), ["/ext/repo"]);
+  const clone = original.clone();
+  clone.addScope("/ext/other");
+  clone.removeScope("/ext/repo");
+
+  assert.deepEqual(original.scopes, ["/ext/repo"]);
+  assert.deepEqual(clone.scopes, ["/ext/other"]);
+});
+
 test("removeScope reports default roots strictly below a removed ancestor grant", () => {
   const workspace = posixWorkspace("/parent/project", "/tmp");
   const set = createWriteScopeSet(workspace, ["/parent"]);

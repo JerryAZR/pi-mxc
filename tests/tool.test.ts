@@ -281,6 +281,24 @@ test("revoke_write_access marks blocked and partial outcomes as errors", async (
   }
 });
 
+test("tools report empty path lists defensively", async () => {
+  const base = createTempBase();
+  try {
+    const projectRoot = path.join(base, "project");
+    const { ctx } = fakeContext(projectRoot, { choice: "allow" });
+
+    const request = await execute(createRequestWriteAccessTool(), ctx, { paths: [] });
+    assert.equal(request.isError, undefined);
+    assert.equal(textOf(request), "No paths processed.");
+
+    const revoke = await execute(createRevokeWriteAccessTool(), ctx, { paths: [] });
+    assert.equal(revoke.isError, undefined);
+    assert.equal(textOf(revoke), "No paths processed.");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("both tools report invalid config as error results without overwriting", async () => {
   const base = createTempBase();
   try {

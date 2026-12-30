@@ -8,7 +8,7 @@ import { resolveEffectivePolicy } from "./effective-policy.ts";
 import {
   comparisonKey,
   isPathWithin,
-  isSamePath,
+  isStrictPathWithin,
 } from "./paths.ts";
 import { resolveAgentPath } from "./path-resolver.ts";
 import { validateWritableTarget } from "./path-validation.ts";
@@ -97,17 +97,6 @@ interface RequestCandidate {
   readonly supersededScopes: readonly string[];
 }
 
-function isStrictAncestor(
-  parentPath: string,
-  childPath: string,
-  workspace: Workspace,
-): boolean {
-  return (
-    !isSamePath(parentPath, childPath, workspace.flavor) &&
-    isPathWithin(parentPath, childPath, workspace.flavor)
-  );
-}
-
 async function prepareInputs(
   workspace: Workspace,
   paths: readonly string[],
@@ -177,9 +166,9 @@ export async function requestWriteScopes(
     return { ok: false, issues: resolved.issues };
   }
 
+  const policy = resolved.policy;
   const prepared = await prepareInputs(workspace, params.paths);
   const outcomes = new Array<RequestWriteAccessOutcome | undefined>(prepared.length);
-  const scopeSet = createWriteScopeSet(workspace, resolved.policy.whitelist);
   const validCandidates: Array<{ index: number; path: string; missing: boolean }> = [];
 
   for (let index = 0; index < prepared.length; index += 1) {
@@ -203,7 +192,7 @@ export async function requestWriteScopes(
       continue;
     }
 
-    const coverage: ScopeCoverage | undefined = scopeSet.findCoverage(target);
+    const coverage: ScopeCoverage | undefined = policy.findCoverage(target);
     if (coverage !== undefined) {
       outcomes[index] = {
         path: target,
@@ -232,13 +221,13 @@ export async function requestWriteScopes(
         !validCandidates.some(
           (other) =>
             other.index !== candidate.index &&
-            isStrictAncestor(other.path, candidate.path, workspace),
+            isStrictPathWithin(other.path, candidate.path, workspace.flavor),
         ),
     )
     .map((candidate) => ({
       ...candidate,
       coveredRequested: [] as string[],
-      supersededScopes: scopeSet.findDescendantScopes(candidate.path),
+      supersededScopes: policy.findDescendantScopes(candidate.path),
     }));
 
   const maximalByInputIndex = new Map<number, RequestCandidate>();
@@ -296,52 +285,73 @@ export async function requestWriteScopes(
     };
   }
 
-  const scopeSetAfter = createWriteScopeSet(workspace, scopeSet.scopes);
-  const addedResults = new Map<
-    number,
-    ReturnType<typeof scopeSetAfter.addScope>
+  const addResults = new Map<
+    string,
+    {
+      status: "added" | "already_covered";
+      removedScopes: readonly string[];
+      coveredBy?: string;
+    }
   >();
-  for (const candidate of maximalCandidates) {
-    addedResults.set(candidate.index, scopeSetAfter.addScope(candidate.path));
-  }
-
   const maximalPaths = maximalCandidates.map((candidate) => candidate.path);
   const updated = await updateConfig(workspace, (current) => {
     const currentSet = createWriteScopeSet(workspace, current.whitelist);
     for (const candidatePath of maximalPaths) {
-      currentSet.addScope(candidatePath);
+      const added = currentSet.addScope(candidatePath);
+      addResults.set(candidatePath, {
+        status: added.status,
+        removedScopes: added.removedScopes,
+        ...(added.coverage !== undefined
+          ? { coveredBy: added.coverage.scope }
+          : {}),
+      });
     }
     return { ...current, whitelist: [...currentSet.scopes] };
   });
   if (!updated.ok) return { ok: false, issues: updated.issues };
 
-  for (const candidate of validCandidates) {
-    const input = prepared[candidate.index]!;
-    const maximal = maximalByInputIndex.get(candidate.index);
-    if (maximal === undefined) continue;
+  const finalSet = createWriteScopeSet(workspace, updated.config.whitelist);
+  for (let index = 0; index < prepared.length; index += 1) {
+    const input = prepared[index]!;
+    const existing = outcomes[index];
+    if (existing !== undefined) {
+      if (existing.status === "already_writable") {
+        const finalCoverage = finalSet.findCoverage(existing.path);
+        if (finalCoverage !== undefined) {
+          outcomes[index] = {
+            ...existing,
+            coveredBy: finalCoverage.scope,
+          };
+        }
+      }
+      continue;
+    }
 
-    if (maximal.index !== candidate.index) {
-      outcomes[candidate.index] = {
+    const maximal = maximalByInputIndex.get(index);
+    if (maximal === undefined) continue;
+    if (maximal.index !== index) {
+      const finalCoverage = finalSet.findCoverage(input.path!);
+      outcomes[index] = {
         path: input.path!,
         status: "granted",
-        coveredBy: maximal.path,
+        coveredBy: finalCoverage?.scope ?? maximal.path,
       };
       continue;
     }
 
-    const added = addedResults.get(candidate.index)!;
-    if (added.status === "already_covered" && added.coverage !== undefined) {
-      outcomes[candidate.index] = {
+    const added = addResults.get(input.path!);
+    if (added?.status === "already_covered" && added.coveredBy !== undefined) {
+      outcomes[index] = {
         path: input.path!,
         status: "already_writable",
-        coveredBy: added.coverage.scope,
+        coveredBy: added.coveredBy,
       };
       continue;
     }
-    outcomes[candidate.index] = {
+    outcomes[index] = {
       path: input.path!,
       status: "granted",
-      ...(added.removedScopes.length > 0
+      ...(added !== undefined && added.removedScopes.length > 0
         ? { supersededScopes: added.removedScopes }
         : {}),
     };
@@ -363,9 +373,9 @@ export async function revokeWriteScopes(
     return { ok: false, issues: resolved.issues };
   }
 
+  const policy = resolved.policy;
   const prepared = await prepareInputs(workspace, params.paths);
   const outcomes = new Array<RevokeWriteAccessOutcome | undefined>(prepared.length);
-  const scopeSet = createWriteScopeSet(workspace, resolved.policy.whitelist);
   const targets: Array<{ index: number; path: string }> = [];
 
   for (let index = 0; index < prepared.length; index += 1) {
@@ -396,8 +406,7 @@ export async function revokeWriteScopes(
   }
 
   const targetPaths = targets.map((target) => target.path);
-  const preScopes = scopeSet.scopes;
-  const finalScopeSet = createWriteScopeSet(workspace, preScopes);
+  const finalScopeSet = policy.cloneScopeSet();
   let changed = false;
   for (const target of targetPaths) {
     if (finalScopeSet.removeScope(target).status === "removed") changed = true;
@@ -419,16 +428,10 @@ export async function revokeWriteScopes(
   }
 
   for (const target of targets) {
-    const preCoverage = scopeSet.findCoverage(target.path);
+    const preResult = policy.cloneScopeSet().removeScope(target.path);
+    const preCoverage = policy.findCoverage(target.path);
     const finalCoverage = finalScopeSet.findCoverage(target.path);
-    const removedForTarget = preScopes.filter((scope) =>
-      isPathWithin(target.path, scope, workspace.flavor),
-    );
-    const remainingWritableRoots = scopeSet.defaultRoots.filter(
-      (root) =>
-        !isSamePath(root, target.path, workspace.flavor) &&
-        isPathWithin(target.path, root, workspace.flavor),
-    );
+    const { removedScopes, remainingDefaultRoots } = preResult;
 
     if (finalCoverage?.kind === "default") {
       outcomes[target.index] = {
@@ -448,25 +451,21 @@ export async function revokeWriteScopes(
       continue;
     }
 
-    if (remainingWritableRoots.length > 0) {
+    if (remainingDefaultRoots.length > 0) {
       outcomes[target.index] = {
         path: target.path,
         status: "partially_revoked",
-        ...(removedForTarget.length > 0
-          ? { removedScopes: removedForTarget }
-          : {}),
-        remainingWritableRoots,
+        ...(removedScopes.length > 0 ? { removedScopes } : {}),
+        remainingWritableRoots: remainingDefaultRoots,
       };
       continue;
     }
 
-    if (removedForTarget.length > 0 || preCoverage !== undefined) {
+    if (removedScopes.length > 0 || preCoverage !== undefined) {
       outcomes[target.index] = {
         path: target.path,
         status: "revoked",
-        ...(removedForTarget.length > 0
-          ? { removedScopes: removedForTarget }
-          : {}),
+        ...(removedScopes.length > 0 ? { removedScopes } : {}),
       };
       continue;
     }

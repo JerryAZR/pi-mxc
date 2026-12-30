@@ -6,6 +6,7 @@ import {
   dedupePaths,
   isFullyQualifiedAbsolutePath,
   isPathWithin,
+  isStrictPathWithin,
   isSamePath,
   normalizeAbsolutePath,
   normalizeStoredAbsolutePath,
@@ -59,6 +60,14 @@ test("isPathWithin respects path boundaries and roots", () => {
   assert.equal(isPathWithin("/work", "/work/sub", "posix"), true);
   assert.equal(isPathWithin("/work", "/workshop", "posix"), false);
   assert.equal(isPathWithin("/Work", "/work/sub", "posix"), false);
+});
+
+test("isStrictPathWithin excludes the path itself and handles flavor boundaries", () => {
+  assert.equal(isStrictPathWithin("C:\\Work", "C:\\work\\sub", "windows"), true);
+  assert.equal(isStrictPathWithin("C:\\Work", "c:\\work", "windows"), false);
+  assert.equal(isStrictPathWithin("C:\\Work", "C:\\Workshop", "windows"), false);
+  assert.equal(isStrictPathWithin("/work", "/work/sub", "posix"), true);
+  assert.equal(isStrictPathWithin("/work", "/work", "posix"), false);
 });
 
 test("dedupePaths keeps first spelling and dedupes by flavor comparison", () => {
