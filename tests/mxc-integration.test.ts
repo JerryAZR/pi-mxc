@@ -91,6 +91,44 @@ test(
 );
 
 test(
+  "sandboxed git runs and uses native OpenSSH without the MSYS shell",
+  { skip: integrationSkip },
+  async () => {
+    await withTempDir(async (project) => {
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      for (const key of Object.keys(env)) {
+        const lower = key.toLowerCase();
+        if (lower === "git_ssh_command" || lower === "git_ssh") delete env[key];
+      }
+      const script = [
+        'Write-Output "SSH:$env:GIT_SSH_COMMAND"',
+        "git --version",
+        "git ls-remote ssh://git@127.0.0.1:1/pi-mxc-ssh-test 2>&1",
+        'Write-Output "GIT_EXIT:$LASTEXITCODE"',
+        "exit 0",
+      ].join("\n");
+
+      const result = await runPowerShell(project, script, { env, timeout: 20 });
+      assert.equal(result.exitCode, 0, result.output);
+      const sshLine = result.output
+        .split(/\r?\n/)
+        .find((line) => line.startsWith("SSH:"));
+      assert.ok(sshLine, result.output);
+      assert.match(
+        sshLine,
+        /^SSH:[A-Za-z]:\/.*\/System32\/OpenSSH\/ssh\.exe$/i,
+      );
+      assert.match(result.output, /git version \d+\./);
+      assert.match(result.output, /GIT_EXIT:[1-9]\d*/);
+      assert.doesNotMatch(
+        result.output,
+        /NtCreateDirectoryObject|msys-2\.0|sh\.exe.*fatal error/i,
+      );
+    });
+  },
+);
+
+test(
   "PowerShell operations enforce writable policy, protect config, and reload whitelist",
   { skip: integrationSkip },
   async () => {
