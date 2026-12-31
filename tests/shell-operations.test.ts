@@ -70,7 +70,7 @@ test("preparePowerShellEnvironment defaults Git SSH to native OpenSSH on Windows
     { platform: "win32", findNativeSsh: () => nativeSsh },
   );
 
-  assert.equal(env.GIT_SSH_COMMAND, nativeSsh);
+  assert.equal(env.GIT_SSH_COMMAND, "C:/Windows/System32/OpenSSH/ssh.exe");
   assert.equal(env.POWERSHELL_TELEMETRY_OPTOUT, "1");
 });
 

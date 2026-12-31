@@ -104,7 +104,11 @@ export function preparePowerShellEnvironment(
     !hasEnvironmentVariable(env, "git_ssh")
   ) {
     const nativeSsh = (options.findNativeSsh ?? findNativeWindowsOpenSsh)();
-    if (nativeSsh) env.GIT_SSH_COMMAND = nativeSsh;
+    if (nativeSsh) {
+      // Git for Windows invokes MSYS sh when GIT_SSH_COMMAND contains
+      // backslashes; forward slashes let Git exec the native ssh directly.
+      env.GIT_SSH_COMMAND = nativeSsh.replaceAll("\\", "/");
+    }
   }
   return env;
 }
