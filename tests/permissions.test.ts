@@ -821,3 +821,35 @@ test("invalid config blocks revoke and does not overwrite the file", async () =>
     assert.equal(fs.readFileSync(configPath, "utf8"), "version = 1\nwhitelist = [");
   });
 });
+
+test("symlink config blocks request and revoke without modifying its target", async () => {
+  await withEnv(async (env) => {
+    const configPath = getConfigPath(env.workspace);
+    const target = path.join(env.base, "config-target.toml");
+    fs.writeFileSync(target, "version = 2\n", "utf8");
+    try {
+      fs.symlinkSync(target, configPath);
+    } catch {
+      return;
+    }
+
+    let prompts = 0;
+    const requested = await runRequest(env, [env.outside], {
+      confirm: async () => {
+        prompts += 1;
+        return { approved: true };
+      },
+    });
+    assert.equal(prompts, 0);
+    assert.equal(requested.ok, false);
+    if (requested.ok) return;
+    assert.equal(requested.issues[0]?.code, "symlink");
+    assert.equal(fs.readFileSync(target, "utf8"), "version = 2\n");
+
+    const revoked = await runRevoke(env, [env.outside]);
+    assert.equal(revoked.ok, false);
+    if (revoked.ok) return;
+    assert.equal(revoked.issues[0]?.code, "symlink");
+    assert.equal(fs.readFileSync(target, "utf8"), "version = 2\n");
+  });
+});

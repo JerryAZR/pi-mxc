@@ -173,3 +173,86 @@ test(
     });
   },
 );
+
+test(
+  "bash operations retry with network denied when network-enabled launch fails",
+  { skip: process.platform !== "linux" },
+  async () => {
+    await withTempDir(async (project) => {
+      const requests: Array<{ network?: unknown }> = [];
+      const statuses: Array<[string, string | undefined]> = [];
+      const status = createStatusController();
+      status.bind({
+        setStatus(key: string, value: string | undefined) {
+          statuses.push([key, value]);
+        },
+      });
+      let localCalls = 0;
+      const operations = createMxcBashOperations({
+        status,
+        hasLinuxNetwork: () => true,
+        spawn: async (request) => {
+          requests.push(request);
+          if (requests.length === 1) throw new Error("network namespace unavailable");
+          return {
+            standardOutput: null,
+            standardError: null,
+            wait: async () => ({ exitCode: 0, timedOut: false }),
+            kill() {},
+            dispose() {},
+          };
+        },
+        localOperations: {
+          exec: async () => {
+            localCalls += 1;
+            return { exitCode: 0 };
+          },
+        },
+      });
+
+      const result = await operations.exec("echo hi", project, {
+        onData() {},
+        env: process.env,
+      });
+      assert.equal(result.exitCode, 0);
+      assert.equal(localCalls, 0);
+      assert.equal(requests.length, 2);
+      assert.deepEqual(
+        requests.map((request) => (request as any).network.egress.default),
+        ["allow", "deny"],
+      );
+      assert.match(statuses.at(-1)?.[1] ?? "", /slirp4netns/);
+    });
+  },
+);
+
+test(
+  "bash operations use the configured shellPath",
+  { skip: process.platform !== "linux" },
+  async () => {
+    await withTempDir(async (project) => {
+      const requests: Array<{ command: string }> = [];
+      const operations = createMxcBashOperations({
+        shellPath: "/bin/sh",
+        hasLinuxNetwork: () => true,
+        spawn: async (request) => {
+          requests.push(request);
+          return {
+            standardOutput: null,
+            standardError: null,
+            wait: async () => ({ exitCode: 0, timedOut: false }),
+            kill() {},
+            dispose() {},
+          };
+        },
+      });
+
+      await operations.exec("echo hi", project, {
+        onData() {},
+        env: process.env,
+      });
+      assert.equal(requests.length, 1);
+      assert.ok(requests[0]!.command.startsWith("'/bin/sh' '-c' "));
+    });
+  },
+);

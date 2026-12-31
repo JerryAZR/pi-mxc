@@ -1,4 +1,3 @@
-import type { FilesystemPolicy } from "@microsoft/mxc-sdk/v1";
 import { getConfigPath, isConfigPath } from "./config.ts";
 import {
   dedupePaths,
@@ -12,6 +11,12 @@ import {
 
 export type WriteDenialReason = "protected_config" | "outside_writable_roots";
 
+/** Logical write policy export consumed by MXC launch preparation. */
+export interface AccessFilesystemPolicy {
+  readwritePaths: string[];
+  readonlyPaths: string[];
+}
+
 export type WritableAccess =
   | { allowed: true; coveredBy: string }
   | { allowed: false; reason: WriteDenialReason };
@@ -22,7 +27,7 @@ export interface AccessPolicy {
   findCoverage(target: string): ScopeCoverage | undefined;
   findDescendantScopes(target: string): string[];
   checkWritable(target: string): WritableAccess;
-  toMxcFilesystemPolicy(): FilesystemPolicy;
+  toMxcFilesystemPolicy(): AccessFilesystemPolicy;
 }
 
 function readOnlyRootsForFlavor(flavor: PathFlavor): string[] {

@@ -2,7 +2,7 @@
 
 A pi extension that sandboxes shell execution with Microsoft MXC and keeps file writes inside authorized paths.
 
-`pi-mxc` is aimed at preventing accidental or destructive writes by an agent, not at enforcing a privilege-escalation boundary. Reads are unrestricted and network access is intentionally open; the sandbox restricts filesystem writes.
+`pi-mxc` is aimed at preventing accidental or destructive writes by an agent, not at enforcing a privilege-escalation boundary. Reads are unrestricted, network access is intentionally open when the host supports it, and the sandbox restricts filesystem writes.
 
 ## What it does
 
@@ -22,10 +22,11 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
   - Node 24.21+ on the Node 24 line, or Node 26.8+.
 - **Linux shell sandboxing** requires MXC's Bubblewrap backend (`bwrap`). Installing Bubblewrap after a session starts requires a new session/reload before the sandboxed shell tool is registered. Outbound network access additionally requires host `slirp4netns`:
   - When `slirp4netns` is missing, shell commands still run inside the sandbox with network access disabled, and the footer reports that degradation.
+  - If a network-enabled sandbox launch fails, pi-mxc retries once with network disabled before falling back to the local shell.
 - Shell sandboxing is implemented on **Windows and Linux**; macOS is not implemented yet.
   - On supported Windows hosts, `pi-mxc` removes `bash` from the active tools and activates `powershell` (MSYS2/Git Bash cannot run inside MXC ProcessContainer).
   - Sandboxed Windows commands default `GIT_SSH_COMMAND` to native Windows OpenSSH when available and `GIT_SSH_COMMAND`/`GIT_SSH` are not already set, because Git's bundled MSYS ssh cannot run under MXC.
-  - On supported Linux hosts, `pi-mxc` overrides the active `bash` tool with the sandboxed operations and leaves the active tool list unchanged.
+  - On supported Linux hosts, `pi-mxc` overrides the active `bash` tool with the sandboxed operations, preserves `shellPath` and `shellCommandPrefix` settings, and leaves the active tool list unchanged.
   - On unsupported hosts, the existing shell tools are left unchanged and a footer warning says shell execution is not sandboxed.
   - The `write`/`edit` guard and both permission tools remain active regardless of shell sandbox support.
 
@@ -79,13 +80,13 @@ whitelist = [
 
 All stored paths are absolute. The `whitelist` field name is retained for config compatibility; effective access is the union of default roots and these granted scopes, with nested scopes canonicalized to their broader parent. Request new access through `request_write_access` rather than editing the file from a sandboxed process.
 
-Config errors — invalid content as well as read/write failures — are reported in the footer and treated as empty while keeping the default project/temp roots writable. They do not widen access.
+Config errors — invalid content as well as read/write failures — are reported in the footer and treated as empty while keeping the default project/temp roots writable. They do not widen access. The config path must be a regular file; a symbolic link at `.pi-mxc.toml` is treated as a config error and rejected by `request_write_access`/`revoke_write_access` without modifying its target.
 
 The config file itself is always read-only to sandboxed processes and blocked by the `write`/`edit` guard. If `.pi-mxc.toml` does not exist before a sandboxed shell command runs, pi-mxc initializes an empty config so the sandbox can mount it read-only. On Linux, granted paths that do not currently exist are omitted from the shell sandbox policy until they exist; pi's `write`/`edit` tools can still create them, and the next shell launch picks them up.
 
 ### Network and UI
 
-- Network access is intentionally unrestricted.
+- Network access is intentionally open when the host supports it.
 - Clipboard and synthetic input injection are disabled inside the sandboxed shell.
 
 ## Tools

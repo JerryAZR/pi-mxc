@@ -11,13 +11,16 @@ All notable changes to this project are documented in this file.
 - `ensureConfigExists` initializes an empty `.pi-mxc.toml` before launching the sandboxed shell so the config can be mounted read-only.
 - Linux integration coverage for shell policy, config protection, grant reloading, timeouts, abort signals, and symlink escapes.
 - Shell orchestration coverage for local-shell fallback and status reporting.
+- Linux bash sandbox preserves pi's `shellPath` and `shellCommandPrefix` settings.
+- Network-enabled Linux launches retry once with network disabled before falling back to the local shell.
 
 ### Changed
 
 - MXC filesystem policies on Linux now adapt to Bubblewrap's constraints: policy paths must exist, `/` expands to accessible top-level read-only roots except `/dev`, exact writable roots are not shadowed by read-only ancestors, and missing grants are omitted until they exist.
 - Linux command lines are POSIX-quoted for MXC's argv parser.
-- `compilePolicy` is now a pure request assembler; launch-time filesystem adaptation happens in shell orchestration.
+- `compilePolicy` is now a pure request assembler; launch-time filesystem adaptation happens in shell orchestration through the Linux-specific filesystem adapter.
 - Config initialization uses exclusive create without reading the config first; shell launch performs one config load.
+- Config paths that are symbolic links are rejected as config errors and never modified through the config path.
 
 ### Documentation
 

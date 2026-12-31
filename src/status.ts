@@ -39,7 +39,7 @@ function formatWarningStatus(text: string): string {
 export type StatusSource = "availability" | "sandbox" | "config" | "network";
 
 const NETWORK_DISABLED_MESSAGE =
-  "slirp4netns was not found; shell network access is disabled in the sandbox";
+  "shell network access is disabled in the sandbox (slirp4netns unavailable or network startup failed)";
 
 const STATUS_PRIORITY: readonly StatusSource[] = [
   "availability",

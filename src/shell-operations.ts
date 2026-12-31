@@ -2,6 +2,7 @@ import { access as fsAccess, constants as fsConstants } from "node:fs/promises";
 import {
   createLocalBashOperations,
   createLocalPowerShellOperations,
+  getShellConfig,
   type BashOperations,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
@@ -13,7 +14,7 @@ import {
   MxcLaunchError,
   type MxcSpawnFunction,
 } from "./mxc-exec.ts";
-import { prepareMxcFilesystemPolicy } from "./mxc-filesystem.ts";
+import { prepareLinuxFilesystemPolicy } from "./linux-filesystem.ts";
 import { compilePolicy, networkPolicyFor } from "./policy.ts";
 import {
   buildPowerShellCommand,
@@ -43,25 +44,23 @@ export interface MxcPowerShellOperationsOptions {
   status?: StatusWriter;
   localOperations?: PowerShellOperations;
   spawn?: MxcSpawnFunction;
-  platform?: NodeJS.Platform;
-  hasLinuxNetwork?: () => boolean;
 }
 
 export interface MxcBashOperationsOptions {
   status?: StatusWriter;
   localOperations?: BashOperations;
   spawn?: MxcSpawnFunction;
-  platform?: NodeJS.Platform;
   hasLinuxNetwork?: () => boolean;
+  shellPath?: string;
 }
 
 interface MxcShellOperationsConfig {
   shellName: string;
+  platform: "win32" | "linux";
   status?: StatusWriter;
   localOperations: BashOperations;
   spawn?: MxcSpawnFunction;
-  platform: NodeJS.Platform;
-  hasLinuxNetwork: () => boolean;
+  hasLinuxNetwork?: () => boolean;
   buildCommand: (command: string) => string;
   prepareEnvironment: (env: NodeJS.ProcessEnv | undefined) => Record<string, string>;
 }
@@ -84,8 +83,9 @@ function createMxcShellOperations(
       const timeoutMs = resolveTimeoutMs(timeout);
       const fullCommand = config.buildCommand(command);
       const commandEnvironment = config.prepareEnvironment(env);
+      const checkLinuxNetwork = config.hasLinuxNetwork ?? (() => hasSlirp4netns());
       const linuxNetworkDisabled =
-        config.platform === "linux" && !config.hasLinuxNetwork();
+        config.platform === "linux" && !checkLinuxNetwork();
 
       try {
         await fsAccess(cwd, fsConstants.F_OK);
@@ -99,58 +99,73 @@ function createMxcShellOperations(
       const configIssues = await ensureConfigExists(workspace);
       const resolved = await resolveEffectivePolicy(workspace);
       applyConfigStatus(status, [...configIssues, ...resolved.issues]);
+      const rawFilesystem = resolved.policy.toMxcFilesystemPolicy();
+      const filesystem =
+        config.platform === "linux"
+          ? prepareLinuxFilesystemPolicy(rawFilesystem)
+          : rawFilesystem;
 
-      const request = compilePolicy({
-        command: fullCommand,
-        filesystem: prepareMxcFilesystemPolicy(
-          resolved.policy.toMxcFilesystemPolicy(),
-          { platform: config.platform },
-        ),
-        network: networkPolicyFor(config.platform, !linuxNetworkDisabled),
-        workingDirectory: resolved.policy.workspace.cwd,
-        environment: commandEnvironment,
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      });
-
-      let result;
-      try {
-        result = await executeMxcRequest(request, {
-          onData,
-          ...(signal !== undefined ? { signal } : {}),
-          ...(config.spawn !== undefined ? { spawn: config.spawn } : {}),
-          onSpawned: () => {
-            status?.clearIssue("sandbox");
-            if (status !== undefined) {
-              setNetworkDegraded(status, linuxNetworkDisabled);
-            }
-          },
+      const buildRequest = (networkDisabled: boolean) =>
+        compilePolicy({
+          command: fullCommand,
+          filesystem,
+          network: networkPolicyFor(config.platform, !networkDisabled),
+          workingDirectory: resolved.policy.workspace.cwd,
+          environment: commandEnvironment,
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         });
-      } catch (error) {
-        if (error instanceof MxcLaunchError) {
-          status?.setIssue(
-            "sandbox",
-            `MXC shell sandbox unavailable (${errorMessage(error)}); ${config.shellName} is unsandboxed`,
-          );
-          return config.localOperations.exec(command, cwd, {
-            onData,
-            signal,
-            timeout,
-            env,
-          });
-        }
 
-        if (
-          !(
-            error instanceof Error &&
-            (error.message === "aborted" || error.message.startsWith("timeout:"))
-          )
-        ) {
-          status?.setIssue(
-            "sandbox",
-            `MXC shell error (${errorMessage(error)})`,
-          );
+      const networkAttempts =
+        config.platform === "linux" && !linuxNetworkDisabled
+          ? [false, true]
+          : [linuxNetworkDisabled];
+      let result;
+      let launchError: MxcLaunchError | undefined;
+      for (const networkDisabled of networkAttempts) {
+        try {
+          result = await executeMxcRequest(buildRequest(networkDisabled), {
+            onData,
+            ...(signal !== undefined ? { signal } : {}),
+            ...(config.spawn !== undefined ? { spawn: config.spawn } : {}),
+            onSpawned: () => {
+              status?.clearIssue("sandbox");
+              if (status !== undefined) {
+                setNetworkDegraded(status, networkDisabled);
+              }
+            },
+          });
+          break;
+        } catch (error) {
+          if (error instanceof MxcLaunchError) {
+            launchError = error;
+            continue;
+          }
+          if (
+            !(
+              error instanceof Error &&
+              (error.message === "aborted" || error.message.startsWith("timeout:"))
+            )
+          ) {
+            status?.setIssue(
+              "sandbox",
+              `MXC shell error (${errorMessage(error)})`,
+            );
+          }
+          throw error;
         }
-        throw error;
+      }
+
+      if (result === undefined) {
+        status?.setIssue(
+          "sandbox",
+          `MXC shell sandbox unavailable (${errorMessage(launchError)}); ${config.shellName} is unsandboxed`,
+        );
+        return config.localOperations.exec(command, cwd, {
+          onData,
+          signal,
+          timeout,
+          env,
+        });
       }
 
       if (signal?.aborted) throw new Error("aborted");
@@ -167,12 +182,11 @@ export function createMxcPowerShellOperations(
 ): PowerShellOperations {
   return createMxcShellOperations({
     shellName: "PowerShell",
+    platform: "win32",
     status: options.status,
     localOperations:
       options.localOperations ?? createLocalPowerShellOperations(),
     spawn: options.spawn,
-    platform: options.platform ?? process.platform,
-    hasLinuxNetwork: options.hasLinuxNetwork ?? (() => hasSlirp4netns()),
     buildCommand: (command) => buildPowerShellCommand(command),
     prepareEnvironment: preparePowerShellEnvironment,
   });
@@ -183,12 +197,15 @@ export function createMxcBashOperations(
 ): BashOperations {
   return createMxcShellOperations({
     shellName: "bash",
+    platform: "linux",
     status: options.status,
-    localOperations: options.localOperations ?? createLocalBashOperations(),
+    localOperations:
+      options.localOperations ??
+      createLocalBashOperations({ shellPath: options.shellPath }),
     spawn: options.spawn,
-    platform: options.platform ?? process.platform,
     hasLinuxNetwork: options.hasLinuxNetwork ?? (() => hasSlirp4netns()),
-    buildCommand: (command) => buildBashCommand(command),
+    buildCommand: (command) =>
+      buildBashCommand(command, getShellConfig(options.shellPath)),
     prepareEnvironment: (env) => cleanEnvironment(env ?? process.env),
   });
 }

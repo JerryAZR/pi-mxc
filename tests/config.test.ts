@@ -316,3 +316,37 @@ test("ensureConfigExists reports inability to create a missing config", async ()
     assert.equal(issues[0]?.code, "write_error");
   });
 });
+
+test("config symlinks are treated as invalid and never modified", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = workspaceFor(dir);
+    const configPath = getConfigPath(workspace);
+    const target = path.join(dir, "target.toml");
+    fs.writeFileSync(target, serializeConfig(emptyConfig()), "utf8");
+    try {
+      fs.symlinkSync(target, configPath);
+    } catch {
+      return;
+    }
+
+    const loaded = await loadConfig(workspace);
+    assert.equal(loaded.ok, false);
+    if (loaded.ok) return;
+    assert.equal(loaded.issues[0]?.code, "symlink");
+    assert.equal(
+      fs.readFileSync(target, "utf8"),
+      serializeConfig(emptyConfig()),
+    );
+
+    const saved = await saveConfig(workspace, { version: 1, whitelist: [target] });
+    assert.equal(saved.ok, false);
+    if (saved.ok) return;
+    assert.equal(saved.issues[0]?.code, "symlink");
+
+    assert.deepEqual(await ensureConfigExists(workspace), []);
+    assert.equal(
+      fs.readFileSync(target, "utf8"),
+      serializeConfig(emptyConfig()),
+    );
+  });
+});

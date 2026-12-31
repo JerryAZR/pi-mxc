@@ -4,7 +4,6 @@ import type {
   NetworkPolicy,
   UiPolicy,
 } from "@microsoft/mxc-sdk/v1";
-import { cleanEnvironment } from "./util.ts";
 
 /** Unrestricted network policy for backends that support ingress and host loopback. */
 export function allowAllNetwork(): NetworkPolicy {
@@ -58,7 +57,7 @@ export interface CompilePolicyOptions {
   filesystem: FilesystemPolicy;
   network: NetworkPolicy;
   workingDirectory: string;
-  environment?: NodeJS.ProcessEnv;
+  environment?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -72,9 +71,7 @@ export function compilePolicy(options: CompilePolicyOptions): ContainerRequest {
     network,
     ui: defaultUiPolicy(),
     workingDirectory,
-    ...(environment !== undefined
-      ? { environment: cleanEnvironment(environment) }
-      : {}),
+    ...(environment !== undefined ? { environment } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   };
 }

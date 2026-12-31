@@ -21,7 +21,7 @@ test("compilePolicy maps filesystem, network, UI, env, and timeout", () => {
     filesystem,
     network: allowAllNetwork(),
     workingDirectory: "/project",
-    environment: { KEEP: "value", DROP: undefined },
+    environment: { KEEP: "value" },
     timeoutMs: 1500,
   });
 

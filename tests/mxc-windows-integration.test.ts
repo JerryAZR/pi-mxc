@@ -13,8 +13,8 @@ import {
   withTempDir,
 } from "./helpers.ts";
 
-const supported = (await detectMxcSupport()).supported;
-const windowsIntegrationSkip = process.platform !== "win32" || !supported;
+const windowsIntegrationSkip =
+  process.platform !== "win32" || !(await detectMxcSupport()).supported;
 
 function psLiteral(value: string): string {
   return value.replaceAll("'", "''");

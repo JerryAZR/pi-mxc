@@ -28,6 +28,7 @@ export type ConfigIssueCode =
   | "unsupported_version"
   | "invalid_type"
   | "invalid_path"
+  | "symlink"
   | "write_error";
 
 export interface ConfigIssue {
@@ -55,6 +56,13 @@ export function getConfigPath(workspace: Workspace): string {
 
 export function isConfigPath(workspace: Workspace, target: string): boolean {
   return isSamePath(getConfigPath(workspace), target, workspace.flavor);
+}
+
+function symlinkConfigIssue(configPath: string): ConfigIssue {
+  return {
+    code: "symlink",
+    message: `Config path must not be a symbolic link: ${configPath}`,
+  };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -143,6 +151,23 @@ function validateConfig(
 /** Read and validate `.pi-mxc.toml`. Invalid config returns structured issues. */
 export async function loadConfig(workspace: Workspace): Promise<ConfigReadResult> {
   const configPath = getConfigPath(workspace);
+  try {
+    const stats = await fs.lstat(configPath);
+    if (stats.isSymbolicLink()) {
+      return { ok: false, issues: [symlinkConfigIssue(configPath)], path: configPath };
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return { ok: true, config: emptyConfig(), exists: false, path: configPath };
+    }
+    return {
+      ok: false,
+      issues: [{ code: "read_error", message: `Failed to inspect ${configPath}: ${errorMessage(error)}` }],
+      path: configPath,
+    };
+  }
+
   let text: string;
   try {
     text = await fs.readFile(configPath, "utf8");
@@ -193,6 +218,21 @@ async function writeConfigUnlocked(
   }
 
   const nextConfig = validation.config;
+
+  try {
+    const stats = await fs.lstat(configPath);
+    if (stats.isSymbolicLink()) {
+      return { ok: false, issues: [symlinkConfigIssue(configPath)], path: configPath };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+      return {
+        ok: false,
+        issues: [{ code: "write_error", message: `Failed to inspect ${configPath}: ${errorMessage(error)}` }],
+        path: configPath,
+      };
+    }
+  }
 
   try {
     await fs.writeFile(configPath, serializeConfig(nextConfig), "utf8");

@@ -43,10 +43,8 @@ export function registerSessionTools(
   const status = dependencies.status;
   const createPowerShellOperations =
     dependencies.createPowerShellOperations ??
-    (() => createMxcPowerShellOperations({ status, platform }));
-  const createBashOperations =
-    dependencies.createBashOperations ??
-    (() => createMxcBashOperations({ status, platform }));
+    (() => createMxcPowerShellOperations({ status }));
+  const createBashOperations = dependencies.createBashOperations;
 
   let powerShellRegistered = false;
   let bashRegistered = false;
@@ -86,8 +84,17 @@ export function registerSessionTools(
       }
     } else if (platform === "linux") {
       if (!bashRegistered) {
-        const operations = await createBashOperations();
-        const definition = createBashToolDefinition(ctx.cwd, { operations });
+        const settings = pi.getSettings();
+        const shellPath = settings.shellPath;
+        const commandPrefix = settings.shellCommandPrefix;
+        const operations = createBashOperations
+          ? await createBashOperations()
+          : createMxcBashOperations({ status, shellPath });
+        const definition = createBashToolDefinition(ctx.cwd, {
+          operations,
+          shellPath,
+          commandPrefix,
+        });
         pi.registerTool({ ...definition, defaultActive: false });
         bashRegistered = true;
       }

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  prepareMxcFilesystemPolicy,
+  prepareLinuxFilesystemPolicy,
   type LinuxHostFilesystem,
-} from "../src/mxc-filesystem.ts";
+} from "../src/linux-filesystem.ts";
 
 function fakeHost(options: {
   existing: readonly string[];
@@ -19,7 +19,7 @@ function fakeHost(options: {
   };
 }
 
-test("prepareMxcFilesystemPolicy adapts Linux paths to existing Bubblewrap mounts", () => {
+test("prepareLinuxFilesystemPolicy adapts Linux paths to existing Bubblewrap mounts", () => {
   const host = fakeHost({
     existing: [
       "/project",
@@ -36,12 +36,12 @@ test("prepareMxcFilesystemPolicy adapts Linux paths to existing Bubblewrap mount
     readable: ["/project", "/tmp", "/grant", "/project/.pi-mxc.toml", "/etc", "/home", "/opt"],
     roots: ["/dev", "/proc", "/tmp", "/etc", "/home", "/opt", "/root"],
   });
-  const prepared = prepareMxcFilesystemPolicy(
+  const prepared = prepareLinuxFilesystemPolicy(
     {
       readwritePaths: ["/project", "/tmp", "/missing-grant", "/grant"],
       readonlyPaths: ["/", "/project/.pi-mxc.toml", "/missing-readonly"],
     },
-    { platform: "linux", host },
+    host,
   );
 
   assert.deepEqual(prepared, {
@@ -55,14 +55,14 @@ test("prepareMxcFilesystemPolicy adapts Linux paths to existing Bubblewrap mount
   });
 });
 
-test("prepareMxcFilesystemPolicy does not shadow an exact writable root with a root grant", () => {
+test("prepareLinuxFilesystemPolicy does not shadow an exact writable root with a root grant", () => {
   const host = fakeHost({
     existing: ["/home", "/etc", "/tmp"],
     roots: ["/home", "/etc", "/tmp", "/dev"],
   });
-  const prepared = prepareMxcFilesystemPolicy(
+  const prepared = prepareLinuxFilesystemPolicy(
     { readwritePaths: ["/home"], readonlyPaths: ["/"] },
-    { platform: "linux", host },
+    host,
   );
 
   assert.deepEqual(prepared, {
@@ -71,24 +71,14 @@ test("prepareMxcFilesystemPolicy does not shadow an exact writable root with a r
   });
 });
 
-test("prepareMxcFilesystemPolicy leaves non-Linux policies unchanged", () => {
-  const policy = {
-    readwritePaths: ["C:\\Work"],
-    readonlyPaths: ["C:\\", "C:\\Work\\.pi-mxc.toml"],
-    deniedPaths: ["C:\\Secret"],
-  };
-  const prepared = prepareMxcFilesystemPolicy(policy, { platform: "win32" });
-  assert.deepEqual(prepared, policy);
-});
-
-test("prepareMxcFilesystemPolicy keeps /tmp readable when it is not a writable root", () => {
+test("prepareLinuxFilesystemPolicy keeps /tmp readable when it is not a writable root", () => {
   const host = fakeHost({
     existing: ["/tmp", "/etc", "/work"],
     roots: ["/dev", "/tmp", "/etc"],
   });
-  const prepared = prepareMxcFilesystemPolicy(
+  const prepared = prepareLinuxFilesystemPolicy(
     { readwritePaths: ["/work"], readonlyPaths: ["/"] },
-    { platform: "linux", host },
+    host,
   );
   assert.deepEqual(prepared, {
     readwritePaths: ["/work"],

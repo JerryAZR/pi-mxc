@@ -1,5 +1,5 @@
 import { accessSync, constants as fsConstants, existsSync, readdirSync, statSync } from "node:fs";
-import type { FilesystemPolicy } from "@microsoft/mxc-sdk/v1";
+import type { AccessFilesystemPolicy } from "./access-policy.ts";
 import { dedupePaths } from "./paths.ts";
 
 export interface LinuxHostFilesystem {
@@ -37,38 +37,17 @@ const linuxHostFilesystem: LinuxHostFilesystem = {
   },
 };
 
-export interface PrepareMxcFilesystemPolicyOptions {
-  platform?: NodeJS.Platform;
-  host?: LinuxHostFilesystem;
-}
-
 /**
- * Adapt the logical filesystem policy to the selected MXC backend. Bubblewrap
+ * Adapt the logical filesystem policy to MXC's Bubblewrap backend. Bubblewrap
  * requires every listed path to exist, and the POSIX root read-only pseudo
- * entry expands into concrete readable roots. Other platforms keep the
- * policy unchanged.
+ * entry expands into concrete readable roots.
  */
-export function prepareMxcFilesystemPolicy(
-  filesystem: FilesystemPolicy,
-  options: PrepareMxcFilesystemPolicyOptions = {},
-): FilesystemPolicy {
-  const readwritePaths = filesystem.readwritePaths ?? [];
-  const readonlyPaths = filesystem.readonlyPaths ?? [];
-  const platform = options.platform ?? process.platform;
-
-  if (platform !== "linux") {
-    return {
-      readwritePaths: [...readwritePaths],
-      readonlyPaths: [...readonlyPaths],
-      ...(filesystem.deniedPaths !== undefined
-        ? { deniedPaths: [...filesystem.deniedPaths] }
-        : {}),
-    };
-  }
-
-  const host = options.host ?? linuxHostFilesystem;
+export function prepareLinuxFilesystemPolicy(
+  filesystem: AccessFilesystemPolicy,
+  host: LinuxHostFilesystem = linuxHostFilesystem,
+): AccessFilesystemPolicy {
   const readwrite = dedupePaths(
-    readwritePaths.filter((path) => host.exists(path)),
+    filesystem.readwritePaths.filter((path) => host.exists(path)),
     "posix",
   );
   const rootEntries = host
@@ -76,7 +55,7 @@ export function prepareMxcFilesystemPolicy(
     .filter((path) => !RESERVED_LINUX_ROOT_PATHS.has(path))
     .filter((path) => host.isReadable(path));
   const readonly = dedupePaths(
-    [...rootEntries, ...readonlyPaths.filter((path) => path !== "/")].filter((path) =>
+    [...rootEntries, ...filesystem.readonlyPaths.filter((path) => path !== "/")].filter((path) =>
       host.exists(path),
     ),
     "posix",

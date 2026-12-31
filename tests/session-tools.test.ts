@@ -110,7 +110,7 @@ test("windowsActiveTools disables bash and enables powershell", () => {
   assert.deepEqual(windowsActiveTools([]), []);
 });
 
-function makeFakePi(initialActive: string[]) {
+function makeFakePi(initialActive: string[], settings: Record<string, unknown> = {}) {
   const handlers = new Map<string, Function[]>();
   const tools: any[] = [];
   let active = [...initialActive];
@@ -125,6 +125,9 @@ function makeFakePi(initialActive: string[]) {
     },
     getActiveTools() {
       return [...active];
+    },
+    getSettings() {
+      return settings;
     },
     setActiveTools(names: string[]) {
       active = [...names];
@@ -292,4 +295,29 @@ test("session_start warns and leaves tools unchanged when Linux MXC is unsupport
   assert.equal(statuses.length, 1);
   assert.match(statuses[0]?.[1] ?? "", /Bubblewrap missing/);
   assert.match(statuses[0]?.[1] ?? "", /not sandboxed/);
+});
+
+test("session_start forwards shell settings to the Linux bash tool", async () => {
+  const fake = makeFakePi(["read", "bash", "edit", "write"], {
+    shellPath: "/bin/bash",
+    shellCommandPrefix: "export PI_MXC_PREFIX=1",
+  });
+  const { ctx } = makeFakeContext();
+  const commands: string[] = [];
+
+  registerSessionTools(fake.pi, {
+    platform: "linux",
+    detectSupport: async () => ({ supported: true }),
+    createBashOperations: () => ({
+      exec: async (command) => {
+        commands.push(command);
+        return { exitCode: 0 };
+      },
+    }),
+    status: createStatusController(),
+  });
+  await fake.emitSessionStart(ctx);
+  await fake.tools[0].execute("call-1", { command: "echo hi" }, undefined, undefined, undefined);
+
+  assert.deepEqual(commands, ["export PI_MXC_PREFIX=1\necho hi"]);
 });
