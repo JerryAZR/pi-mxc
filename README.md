@@ -21,6 +21,7 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
   - Node 24.21+ on the Node 24 line, or Node 26.8+.
 - Shell sandboxing is currently implemented on **Windows only**.
   - On supported Windows hosts, `pi-mxc` removes `bash` from the active tools and activates `powershell` (MSYS2/Git Bash cannot run inside MXC ProcessContainer).
+  - Sandboxed commands default `GIT_SSH_COMMAND` to native Windows OpenSSH when available and `GIT_SSH_COMMAND`/`GIT_SSH` are not already set, because Git's bundled MSYS ssh cannot run under MXC.
   - On other supported/unsupported hosts, the existing shell tools are left unchanged and a footer warning says shell execution is not sandboxed.
   - The `write`/`edit` guard and both permission tools remain active regardless of shell sandbox support.
 

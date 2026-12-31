@@ -71,13 +71,40 @@ export function buildPowerShellCommand(
   return buildWindowsCommandLine([shellConfig.shell, ...shellConfig.args, script]);
 }
 
+function hasEnvironmentVariable(
+  env: Record<string, string>,
+  lowerCaseName: string,
+): boolean {
+  return Object.keys(env).some((key) => key.toLowerCase() === lowerCaseName);
+}
+
+function findNativeWindowsOpenSsh(): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+  const sshPath = win32.join(systemRoot, "System32", "OpenSSH", "ssh.exe");
+  return existsSync(sshPath) ? sshPath : undefined;
+}
+
 export function preparePowerShellEnvironment(
   environment: NodeJS.ProcessEnv | undefined,
+  options: {
+    platform?: NodeJS.Platform;
+    findNativeSsh?: () => string | undefined;
+  } = {},
 ): Record<string, string> {
   const env = cleanEnvironment(environment ?? process.env);
-  const hasTelemetryOptOut = Object.keys(env).some(
-    (key) => key.toLowerCase() === "powershell_telemetry_optout",
-  );
-  if (!hasTelemetryOptOut) env.POWERSHELL_TELEMETRY_OPTOUT = "1";
+  if (!hasEnvironmentVariable(env, "powershell_telemetry_optout")) {
+    env.POWERSHELL_TELEMETRY_OPTOUT = "1";
+  }
+
+  const platform = options.platform ?? process.platform;
+  if (
+    platform === "win32" &&
+    !hasEnvironmentVariable(env, "git_ssh_command") &&
+    !hasEnvironmentVariable(env, "git_ssh")
+  ) {
+    const nativeSsh = (options.findNativeSsh ?? findNativeWindowsOpenSsh)();
+    if (nativeSsh) env.GIT_SSH_COMMAND = nativeSsh;
+  }
   return env;
 }

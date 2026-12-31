@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildPowerShellCommand,
   buildWindowsCommandLine,
+  preparePowerShellEnvironment,
   quoteWindowsArgument,
 } from "../src/powershell-command.ts";
 
@@ -60,4 +61,43 @@ test("buildPowerShellCommand omits the 5.1 suffix for pwsh and trailing backtick
     args: ["-NoProfile", "-Command"],
   });
   assert.ok(!windowsCommands.includes("NativeCommandError*"));
+});
+
+test("preparePowerShellEnvironment defaults Git SSH to native OpenSSH on Windows", () => {
+  const nativeSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
+  const env = preparePowerShellEnvironment(
+    { PATH: "C:\\Windows" },
+    { platform: "win32", findNativeSsh: () => nativeSsh },
+  );
+
+  assert.equal(env.GIT_SSH_COMMAND, nativeSsh);
+  assert.equal(env.POWERSHELL_TELEMETRY_OPTOUT, "1");
+});
+
+test("preparePowerShellEnvironment preserves existing Git SSH settings", () => {
+  const nativeSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
+  for (const key of ["GIT_SSH_COMMAND", "git_ssh", "GIT_SSH"]) {
+    const env = preparePowerShellEnvironment(
+      { [key]: "custom-ssh" },
+      { platform: "win32", findNativeSsh: () => nativeSsh },
+    );
+
+    assert.equal(env.GIT_SSH_COMMAND, key.toLowerCase() === "git_ssh_command" ? "custom-ssh" : undefined);
+    assert.equal(env[key], "custom-ssh");
+  }
+});
+
+test("preparePowerShellEnvironment leaves Git SSH unset off Windows or without native ssh", () => {
+  const nativeSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
+  const offWindows = preparePowerShellEnvironment(
+    {},
+    { platform: "linux", findNativeSsh: () => nativeSsh },
+  );
+  const missingNativeSsh = preparePowerShellEnvironment(
+    {},
+    { platform: "win32", findNativeSsh: () => undefined },
+  );
+
+  assert.equal(offWindows.GIT_SSH_COMMAND, undefined);
+  assert.equal(missingNativeSsh.GIT_SSH_COMMAND, undefined);
 });
