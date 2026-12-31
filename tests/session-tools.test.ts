@@ -48,16 +48,55 @@ test("detectMxcSupport gates Windows by Node version and ProcessContainer", asyn
   assert.match(missingBackend.reason ?? "", /ProcessContainer/);
 });
 
+test("detectMxcSupport gates Linux by Bubblewrap and reports missing slirp4netns as a warning", async () => {
+  const bubblewrapProbe = () => ({
+    isSupported: true,
+    availableMethods: ["bubblewrap"],
+  });
+  const supported = await detectMxcSupport("linux", "24.0.0", {
+    getPlatformSupport: bubblewrapProbe,
+    hasLinuxNetwork: () => true,
+  });
+  assert.deepEqual(supported, { supported: true });
+
+  const noNetwork = await detectMxcSupport("linux", "24.0.0", {
+    getPlatformSupport: bubblewrapProbe,
+    hasLinuxNetwork: () => false,
+  });
+  assert.equal(noNetwork.supported, true);
+  assert.match(noNetwork.warnings?.join(" ") ?? "", /slirp4netns/);
+  assert.match(noNetwork.warnings?.join(" ") ?? "", /network access is disabled/);
+
+  const unavailable = await detectMxcSupport("linux", "24.0.0", {
+    getPlatformSupport: () => ({
+      isSupported: false,
+      reason: "Neither LXC nor Bubblewrap is available on this system",
+      availableMethods: [],
+    }),
+    hasLinuxNetwork: () => true,
+  });
+  assert.equal(unavailable.supported, false);
+  assert.match(unavailable.reason ?? "", /Neither LXC nor Bubblewrap/);
+
+  const missingBackend = await detectMxcSupport("linux", "24.0.0", {
+    getPlatformSupport: () => ({
+      isSupported: true,
+      availableMethods: ["lxc"],
+    }),
+    hasLinuxNetwork: () => true,
+  });
+  assert.equal(missingBackend.supported, false);
+  assert.match(missingBackend.reason ?? "", /Bubblewrap/);
+});
+
 test("detectMxcSupport reports unimplemented platforms without probing MXC", async () => {
-  for (const platform of ["linux", "darwin"] as const) {
-    const result = await detectMxcSupport(platform, "24.22.3", {
-      getPlatformSupport: () => {
-        throw new Error("probe should not run on unimplemented platforms");
-      },
-    });
-    assert.equal(result.supported, false);
-    assert.match(result.reason ?? "", /not implemented/);
-  }
+  const result = await detectMxcSupport("darwin", "24.22.3", {
+    getPlatformSupport: () => {
+      throw new Error("probe should not run on unimplemented platforms");
+    },
+  });
+  assert.equal(result.supported, false);
+  assert.match(result.reason ?? "", /not implemented/);
 });
 
 test("windowsActiveTools disables bash and enables powershell", () => {
@@ -189,12 +228,63 @@ test("session_shutdown detaches the shared status controller", async () => {
   assert.equal(statuses.length, countAfterShutdown);
 });
 
-test("session_start warns and leaves tools unchanged on non-Windows platforms", async () => {
+test("session_start overrides bash with the MXC sandbox on supported Linux", async () => {
+  const fake = makeFakePi(["read", "bash", "edit", "write"]);
+  const { ctx, statuses } = makeFakeContext();
+  let created = 0;
+
+  registerSessionTools(fake.pi, {
+    platform: "linux",
+    detectSupport: async () => ({ supported: true }),
+    createBashOperations: () => {
+      created += 1;
+      return {
+        exec: async () => ({ exitCode: 0 }),
+      };
+    },
+    status: createStatusController(),
+  });
+  await fake.emitSessionStart(ctx);
+
+  assert.equal(created, 1);
+  assert.equal(fake.tools.length, 1);
+  assert.equal(fake.tools[0].name, "bash");
+  assert.equal(fake.tools[0].defaultActive, false);
+  assert.equal(fake.tools[0].promptSnippet, "Execute bash commands (ls, grep, find, etc.)");
+  assert.deepEqual(fake.getActive(), ["read", "bash", "edit", "write"]);
+  assert.deepEqual(statuses, [[PI_MXC_STATUS_KEY, undefined]]);
+});
+
+test("session_start reports Linux network degradation while keeping the shell sandbox", async () => {
   const fake = makeFakePi(["read", "bash", "edit", "write"]);
   const { ctx, statuses } = makeFakeContext();
 
   registerSessionTools(fake.pi, {
     platform: "linux",
+    detectSupport: async () => ({
+      supported: true,
+      warnings: ["slirp4netns was not found; shell network access is disabled in the sandbox"],
+    }),
+    createBashOperations: () => ({
+      exec: async () => ({ exitCode: 0 }),
+    }),
+    status: createStatusController(),
+  });
+  await fake.emitSessionStart(ctx);
+
+  assert.equal(fake.tools.length, 1);
+  assert.equal(fake.tools[0].name, "bash");
+  assert.match(statuses.at(-1)?.[1] ?? "", /slirp4netns/);
+  assert.match(statuses.at(-1)?.[1] ?? "", /network access is disabled/);
+});
+
+test("session_start warns and leaves tools unchanged when Linux MXC is unsupported", async () => {
+  const fake = makeFakePi(["read", "bash", "edit", "write"]);
+  const { ctx, statuses } = makeFakeContext();
+
+  registerSessionTools(fake.pi, {
+    platform: "linux",
+    detectSupport: async () => ({ supported: false, reason: "Bubblewrap missing" }),
     status: createStatusController(),
   });
   await fake.emitSessionStart(ctx);
@@ -202,6 +292,6 @@ test("session_start warns and leaves tools unchanged on non-Windows platforms", 
   assert.equal(fake.tools.length, 0);
   assert.deepEqual(fake.getActive(), ["read", "bash", "edit", "write"]);
   assert.equal(statuses.length, 1);
-  assert.match(statuses[0]?.[1] ?? "", /not implemented/);
+  assert.match(statuses[0]?.[1] ?? "", /Bubblewrap missing/);
   assert.match(statuses[0]?.[1] ?? "", /not sandboxed/);
 });

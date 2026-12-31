@@ -1,9 +1,14 @@
 import {
+  createBashToolDefinition,
   createPowerShellToolDefinition,
+  type BashOperations,
   type ExtensionAPI,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
-import { createMxcPowerShellOperations } from "./shell-operations.ts";
+import {
+  createMxcBashOperations,
+  createMxcPowerShellOperations,
+} from "./shell-operations.ts";
 import type { StatusController } from "./status.ts";
 import { detectMxcSupport, type MxcSupport } from "./support.ts";
 
@@ -11,13 +16,11 @@ export interface SessionToolDependencies {
   platform?: NodeJS.Platform;
   detectSupport?: (platform: NodeJS.Platform) => Promise<MxcSupport>;
   createPowerShellOperations?: () => Promise<PowerShellOperations> | PowerShellOperations;
+  createBashOperations?: () => Promise<BashOperations> | BashOperations;
   status: StatusController;
 }
 
-/**
- * On supported Windows hosts, replace the bash default with PowerShell:
- * MSYS2/Git Bash cannot run inside MXC ProcessContainer, while PowerShell can.
- */
+/** Remove bash and ensure powershell is active on supported Windows hosts. */
 export function windowsActiveTools(active: readonly string[]): string[] {
   if (active.length === 0) return [];
   const next = active.filter((name) => name !== "bash");
@@ -25,6 +28,11 @@ export function windowsActiveTools(active: readonly string[]): string[] {
   return next;
 }
 
+/**
+ * On supported Windows hosts, replace the bash default with PowerShell:
+ * MSYS2/Git Bash cannot run inside MXC ProcessContainer, while PowerShell can.
+ * On supported Linux hosts, override the active bash tool with MXC operations.
+ */
 export function registerSessionTools(
   pi: ExtensionAPI,
   dependencies: SessionToolDependencies,
@@ -33,11 +41,15 @@ export function registerSessionTools(
   const detectSupport =
     dependencies.detectSupport ?? ((target) => detectMxcSupport(target));
   const status = dependencies.status;
-  const createOperations =
+  const createPowerShellOperations =
     dependencies.createPowerShellOperations ??
-    (() => createMxcPowerShellOperations({ status }));
+    (() => createMxcPowerShellOperations({ status, platform }));
+  const createBashOperations =
+    dependencies.createBashOperations ??
+    (() => createMxcBashOperations({ status, platform }));
 
   let powerShellRegistered = false;
+  let bashRegistered = false;
 
   pi.on("session_start", async (_event, ctx) => {
     status.bind(ctx.ui);
@@ -51,28 +63,40 @@ export function registerSessionTools(
       return;
     }
 
-    if (!powerShellRegistered) {
-      const operations = await createOperations();
-      const { promptGuidelines: _promptGuidelines, ...definition } =
-        createPowerShellToolDefinition(ctx.cwd, { operations });
-      pi.registerTool({
-        ...definition,
-        description: "Execute a PowerShell command in the current working directory.",
-        defaultActive: false,
-      });
-      powerShellRegistered = true;
-    }
+    if (platform === "win32") {
+      if (!powerShellRegistered) {
+        const operations = await createPowerShellOperations();
+        const { promptGuidelines: _promptGuidelines, ...definition } =
+          createPowerShellToolDefinition(ctx.cwd, { operations });
+        pi.registerTool({
+          ...definition,
+          description: "Execute a PowerShell command in the current working directory.",
+          defaultActive: false,
+        });
+        powerShellRegistered = true;
+      }
 
-    const active = pi.getActiveTools();
-    const next = windowsActiveTools(active);
-    if (
-      next.length !== active.length ||
-      next.some((name, index) => name !== active[index])
-    ) {
-      pi.setActiveTools(next);
+      const active = pi.getActiveTools();
+      const next = windowsActiveTools(active);
+      if (
+        next.length !== active.length ||
+        next.some((name, index) => name !== active[index])
+      ) {
+        pi.setActiveTools(next);
+      }
+    } else if (platform === "linux") {
+      if (!bashRegistered) {
+        const operations = await createBashOperations();
+        const definition = createBashToolDefinition(ctx.cwd, { operations });
+        pi.registerTool({ ...definition, defaultActive: false });
+        bashRegistered = true;
+      }
     }
 
     status.clearAll();
+    if (support.warnings !== undefined && support.warnings.length > 0) {
+      status.setIssue("network", support.warnings.join("; "));
+    }
   });
 
   pi.on("session_shutdown", () => {

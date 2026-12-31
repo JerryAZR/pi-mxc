@@ -1,8 +1,11 @@
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { join } from "node:path";
 import { errorMessage } from "./util.ts";
 
 export interface MxcSupport {
   supported: boolean;
   reason?: string;
+  warnings?: string[];
 }
 
 export interface PlatformSupportProbe {
@@ -15,6 +18,40 @@ export interface SupportDependencies {
   getPlatformSupport?: () =>
     | PlatformSupportProbe
     | Promise<PlatformSupportProbe>;
+  hasLinuxNetwork?: () => boolean;
+}
+
+export const LINUX_NETWORK_DISABLED_WARNING =
+  "slirp4netns was not found; shell network access is disabled in the sandbox";
+
+const MXC_EXECUTABLE_FALLBACK_DIRS = [
+  "/usr/local/sbin",
+  "/usr/local/bin",
+  "/usr/sbin",
+  "/usr/bin",
+  "/sbin",
+  "/bin",
+];
+
+function isExecutableFile(candidate: string): boolean {
+  try {
+    if (!statSync(candidate).isFile()) return false;
+    accessSync(candidate, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * MXC's Bubblewrap backend needs slirp4netns to provide outbound networking.
+ * Its lookup covers PATH plus the standard fallback directories, so mirror
+ * that here to decide whether commands run with network enabled or denied.
+ */
+export function hasSlirp4netns(env: NodeJS.ProcessEnv = process.env): boolean {
+  const pathDirs = (env.PATH ?? "").split(":").filter((dir) => dir.length > 0);
+  const dirs = [...new Set([...pathDirs, ...MXC_EXECUTABLE_FALLBACK_DIRS])];
+  return dirs.some((dir) => isExecutableFile(join(dir, "slirp4netns")));
 }
 
 async function defaultGetPlatformSupport(): Promise<PlatformSupportProbe> {
@@ -41,17 +78,11 @@ function supportsWindowsNodeVersion(version: string): boolean {
   return major > 26;
 }
 
-async function detectWindowsSupport(
-  nodeVersion: string,
+async function probeMxcMethod(
   dependencies: SupportDependencies,
+  method: string,
+  methodName: string,
 ): Promise<MxcSupport> {
-  if (!supportsWindowsNodeVersion(nodeVersion)) {
-    return {
-      supported: false,
-      reason: `Node.js ${nodeVersion} does not support MXC native stdio on Windows (requires 24.21+ on Node 24, or 26.8+)`,
-    };
-  }
-
   try {
     const getPlatformSupport =
       dependencies.getPlatformSupport ?? defaultGetPlatformSupport;
@@ -62,16 +93,45 @@ async function detectWindowsSupport(
         reason: support.reason?.trim() || "MXC is not supported on this host",
       };
     }
-    if (!support.availableMethods.includes("processcontainer")) {
+    if (!support.availableMethods.includes(method)) {
       return {
         supported: false,
-        reason: "MXC ProcessContainer is not available on this host",
+        reason: `MXC ${methodName} is not available on this host`,
       };
     }
     return { supported: true };
   } catch (error) {
     return { supported: false, reason: errorMessage(error) };
   }
+}
+
+async function detectWindowsSupport(
+  nodeVersion: string,
+  dependencies: SupportDependencies,
+): Promise<MxcSupport> {
+  if (!supportsWindowsNodeVersion(nodeVersion)) {
+    return {
+      supported: false,
+      reason: `Node.js ${nodeVersion} does not support MXC native stdio on Windows (requires 24.21+ on Node 24, or 26.8+)`,
+    };
+  }
+  return probeMxcMethod(dependencies, "processcontainer", "ProcessContainer");
+}
+
+async function detectLinuxSupport(
+  dependencies: SupportDependencies,
+): Promise<MxcSupport> {
+  const probed = await probeMxcMethod(dependencies, "bubblewrap", "Bubblewrap");
+  if (!probed.supported) return probed;
+  const hasNetwork = (dependencies.hasLinuxNetwork ?? hasSlirp4netns)();
+  return {
+    supported: true,
+    ...(hasNetwork
+      ? {}
+      : {
+          warnings: [LINUX_NETWORK_DISABLED_WARNING],
+        }),
+  };
 }
 
 /**
@@ -87,6 +147,8 @@ export async function detectMxcSupport(
   switch (platform) {
     case "win32":
       return detectWindowsSupport(nodeVersion, dependencies);
+    case "linux":
+      return detectLinuxSupport(dependencies);
     default:
       return {
         supported: false,

@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getConfigPath } from "../src/config.ts";
+import type { StatusWriter } from "../src/status.ts";
+import { createWorkspace } from "../src/workspace.ts";
 
 export function makeTempDir(prefix = "pi-mxc-test-", parent = os.tmpdir()): string {
   return fs.mkdtempSync(path.join(parent, prefix));
@@ -21,4 +24,21 @@ export async function withTempDir(
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+export function configPathFor(projectRoot: string): string {
+  return getConfigPath(createWorkspace({ projectRoot }));
+}
+
+export function recordingStatus(): { writer: StatusWriter; messages: () => string[] } {
+  const messages: string[] = [];
+  return {
+    writer: {
+      setIssue(_source, message) {
+        messages.push(message);
+      },
+      clearIssue() {},
+    },
+    messages: () => messages,
+  };
 }

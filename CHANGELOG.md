@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Linux shell sandboxing through MXC's Bubblewrap backend. `pi-mxc` now overrides the active `bash` tool with sandboxed operations and leaves the active tool list unchanged.
+- Linux network degradation handling: when `slirp4netns` is missing, commands still run sandboxed with network denied and the footer reports the degradation.
+- `ensureConfigExists` initializes an empty `.pi-mxc.toml` before launching the sandboxed shell so the config can be mounted read-only.
+- Linux integration coverage for shell policy, config protection, grant reloading, timeouts, abort signals, and symlink escapes.
+- Shell orchestration coverage for local-shell fallback and status reporting.
+
+### Changed
+
+- MXC filesystem policies on Linux now adapt to Bubblewrap's constraints: policy paths must exist, `/` expands to accessible top-level read-only roots except `/dev`, exact writable roots are not shadowed by read-only ancestors, and missing grants are omitted until they exist.
+- Linux command lines are POSIX-quoted for MXC's argv parser.
+- `compilePolicy` is now a pure request assembler; launch-time filesystem adaptation happens in shell orchestration.
+- Config initialization uses exclusive create without reading the config first; shell launch performs one config load.
+
+### Documentation
+
+- Documented Linux requirements, Bubblewrap/slirp4netns behavior, config initialization, and updated limitations.
+
 ## [0.2.1] - 2026-12-31
 
 ### Fixed

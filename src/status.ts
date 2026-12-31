@@ -36,12 +36,13 @@ function formatWarningStatus(text: string): string {
   return `\x1b[33m${content}\x1b[39m`;
 }
 
-export type StatusSource = "availability" | "sandbox" | "config";
+export type StatusSource = "availability" | "sandbox" | "config" | "network";
 
 const STATUS_PRIORITY: readonly StatusSource[] = [
   "availability",
   "sandbox",
   "config",
+  "network",
 ];
 
 export interface StatusUi {

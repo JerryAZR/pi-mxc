@@ -217,6 +217,36 @@ export async function saveConfig(
 }
 
 /**
+ * Materialize an empty config when none exists so the sandboxed shell can
+ * receive the config path as an existing read-only mount. Exclusive creation
+ * leaves any existing file untouched without reading it first.
+ */
+export async function ensureConfigExists(
+  workspace: Workspace,
+): Promise<ConfigIssue[]> {
+  const configPath = getConfigPath(workspace);
+  return withFileMutationQueue(configPath, async () => {
+    try {
+      await fs.writeFile(configPath, serializeConfig(emptyConfig()), {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      return [];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
+        return [];
+      }
+      return [
+        {
+          code: "write_error",
+          message: `Failed to initialize ${configPath}: ${errorMessage(error)}`,
+        },
+      ];
+    }
+  });
+}
+
+/**
  * Load, mutate, and save a config under the shared file mutation lock.
  * Return `null` from `mutate` to skip writing.
  */

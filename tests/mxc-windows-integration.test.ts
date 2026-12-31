@@ -3,38 +3,21 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { getConfigPath, serializeConfig } from "../src/config.ts";
+import { serializeConfig } from "../src/config.ts";
 import { createMxcPowerShellOperations } from "../src/shell-operations.ts";
-import {
-  createStatusController,
-  PI_MXC_STATUS_KEY,
-  type StatusWriter,
-} from "../src/status.ts";
+import type { StatusWriter } from "../src/status.ts";
 import { detectMxcSupport } from "../src/support.ts";
-import { createWorkspace } from "../src/workspace.ts";
-import { withTempDir } from "./helpers.ts";
+import {
+  configPathFor,
+  recordingStatus,
+  withTempDir,
+} from "./helpers.ts";
 
-const integrationSkip = !(await detectMxcSupport()).supported;
-
-function configPathFor(projectRoot: string): string {
-  return getConfigPath(createWorkspace({ projectRoot }));
-}
+const supported = (await detectMxcSupport()).supported;
+const windowsIntegrationSkip = process.platform !== "win32" || !supported;
 
 function psLiteral(value: string): string {
   return value.replaceAll("'", "''");
-}
-
-function recordingStatus(): { writer: StatusWriter; messages: () => string[] } {
-  const messages: string[] = [];
-  return {
-    writer: {
-      setIssue(_source, message) {
-        messages.push(message);
-      },
-      clearIssue() {},
-    },
-    messages: () => messages,
-  };
 }
 
 async function runPowerShell(
@@ -62,7 +45,7 @@ async function runPowerShell(
 
 test(
   "PowerShell operations stream output, pass env, preserve quoting, and exit codes",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(async (project) => {
       const script = [
@@ -92,7 +75,7 @@ test(
 
 test(
   "sandboxed git runs and uses native OpenSSH without the MSYS shell",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(async (project) => {
       const env: NodeJS.ProcessEnv = { ...process.env };
@@ -130,7 +113,7 @@ test(
 
 test(
   "PowerShell operations enforce writable policy, protect config, and reload whitelist",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(
       async (base) => {
@@ -161,7 +144,7 @@ test(
         assert.match(result.output, /OUTSIDE:DENIED/);
         assert.equal(await fs.stat(path.join(project, "project.txt")).then(() => true, () => false), true);
         assert.equal(await fs.stat(path.join(project, "other.toml")).then(() => true, () => false), true);
-        assert.equal(await fs.stat(configPath).then(() => true, () => false), false);
+        assert.equal(await fs.stat(configPath).then(() => true, () => false), true);
         assert.equal(await fs.stat(outsideFile).then(() => true, () => false), false);
 
         const canonicalOutside = path.join(await fs.realpath(outsideDir), "outside.txt");
@@ -194,7 +177,7 @@ test(
 
 test(
   "invalid config is reported and treated as an empty whitelist",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(async (project) => {
       await fs.writeFile(configPathFor(project), "version = 1\nwhitelist = [", "utf8");
@@ -205,7 +188,7 @@ test(
       assert.equal(result.exitCode, 0);
       assert.match(result.output, /DEFAULT_OK/);
       assert.ok(
-        status.messages().some((message) => message.includes("Invalid pi-mxc config")),
+        status.messages().some((message) => message.includes("pi-mxc config error")),
       );
     });
   },
@@ -213,7 +196,7 @@ test(
 
 test(
   "path-region whitelist entries cover expected paths only",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(
       async (base) => {
@@ -261,7 +244,7 @@ test(
 
 test(
   "PowerShell operations time out and honor abort signals",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(async (project) => {
       const started = Date.now();
@@ -299,92 +282,8 @@ test(
 );
 
 test(
-  "shell orchestration clears config and sandbox issues as they resolve",
-  { skip: process.platform !== "win32" },
-  async () => {
-    await withTempDir(async (project) => {
-      const configPath = configPathFor(project);
-      await fs.writeFile(configPath, "version = 1\nwhitelist = [", "utf8");
-      const statuses: Array<[string, string | undefined]> = [];
-      const status = createStatusController();
-      status.bind({
-        setStatus(key: string, text: string | undefined) {
-          statuses.push([key, text]);
-        },
-      });
-      let failSpawn = true;
-      const fakeProcess = {
-        standardOutput: null,
-        standardError: null,
-        wait: async () => ({ exitCode: 0, timedOut: false }),
-        kill() {},
-        dispose() {},
-      };
-      const operations = createMxcPowerShellOperations({
-        status,
-        spawn: async () => {
-          if (failSpawn) throw new Error("mxc down");
-          return fakeProcess;
-        },
-        localOperations: {
-          exec: async () => ({ exitCode: 0 }),
-        },
-      });
-
-      await operations.exec("cmd", project, { onData() {}, env: process.env });
-      assert.match(statuses.at(-1)?.[1] ?? "", /PowerShell is unsandboxed/);
-
-      await fs.writeFile(configPath, "version = 1\nwhitelist = []\n", "utf8");
-      failSpawn = false;
-      await operations.exec("cmd", project, { onData() {}, env: process.env });
-      assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
-    });
-  },
-);
-
-test(
-  "PowerShell operations fall back to local PowerShell when MXC cannot launch and report status",
-  { skip: process.platform !== "win32" },
-  async () => {
-    await withTempDir(async (project) => {
-      const status = recordingStatus();
-      let localCalls = 0;
-      const output: Buffer[] = [];
-      const operations = createMxcPowerShellOperations({
-        status: status.writer,
-        spawn: async () => {
-          throw new Error("mxc boom");
-        },
-        localOperations: {
-          exec: async (command, _cwd, options) => {
-            localCalls += 1;
-            options.onData(Buffer.from(`local:${command}`));
-            return { exitCode: 7 };
-          },
-        },
-      });
-      const result = await operations.exec("Get-ChildItem", project, {
-        onData: (data) => output.push(data),
-        env: process.env,
-      });
-      assert.equal(localCalls, 1);
-      assert.equal(result.exitCode, 7);
-      assert.equal(Buffer.concat(output).toString("utf8"), "local:Get-ChildItem");
-      assert.ok(
-        status
-          .messages()
-          .some(
-            (message) =>
-              message.includes("PowerShell is unsandboxed") && message.includes("mxc boom"),
-          ),
-      );
-    });
-  },
-);
-
-test(
   "symlink escape and junction cwd follow MXC's real-path policy",
-  { skip: integrationSkip },
+  { skip: windowsIntegrationSkip },
   async () => {
     await withTempDir(
       async (base) => {
@@ -427,3 +326,4 @@ test(
     );
   },
 );
+

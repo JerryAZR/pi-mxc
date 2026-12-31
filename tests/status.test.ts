@@ -82,6 +82,24 @@ test("status controller renders one warning-formatted issue by priority", () => 
 
   controller.clearIssue("config");
   assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
+
+  controller.setIssue("network", "network problem");
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("network problem"),
+  ]);
+  controller.setIssue("config", "config problem");
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("config problem"),
+  ]);
+  controller.clearIssue("config");
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("network problem"),
+  ]);
+  controller.clearIssue("network");
+  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
 });
 
 test("status warnings use the active pi warning color when available", () => {

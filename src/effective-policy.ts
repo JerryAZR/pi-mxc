@@ -48,7 +48,7 @@ export function applyConfigStatus(
   if (issues.length > 0) {
     status.setIssue(
       "config",
-      `Invalid pi-mxc config (${summarizeConfigIssues(issues)}); using default writable roots`,
+      `pi-mxc config error (${summarizeConfigIssues(issues)}); using default writable roots`,
     );
   } else {
     status.clearIssue("config");

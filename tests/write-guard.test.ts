@@ -206,7 +206,7 @@ test("invalid config is reported and fails safe without widening access", async 
     );
     assert.ok(
       statuses.some(
-        ([key, text]) => key === "pi-mxc" && (text ?? "").includes("Invalid pi-mxc config"),
+        ([key, text]) => key === "pi-mxc" && (text ?? "").includes("pi-mxc config error"),
       ),
     );
     const blocked = await guardWriteOrEditToolCall(

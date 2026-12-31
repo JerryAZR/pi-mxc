@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   CONFIG_HEADER,
   emptyConfig,
+  ensureConfigExists,
   getConfigPath,
   loadConfig,
   saveConfig,
@@ -271,5 +272,47 @@ test("updateConfig does not mutate invalid config", async () => {
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.equal(result.issues[0]!.code, "parse_error");
+  });
+});
+
+test("ensureConfigExists materializes an empty config once and preserves existing files", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = workspaceFor(dir);
+    const configPath = getConfigPath(workspace);
+
+    assert.deepEqual(await ensureConfigExists(workspace), []);
+    const raw = fs.readFileSync(configPath, "utf8");
+    assert.ok(raw.startsWith(`${CONFIG_HEADER}\n`));
+    assert.equal(raw.includes("version = 1"), true);
+
+    const allowed = path.join(dir, "allowed");
+    const existing = serializeConfig({ version: 1, whitelist: [allowed] });
+    fs.writeFileSync(configPath, existing, "utf8");
+    assert.deepEqual(await ensureConfigExists(workspace), []);
+    assert.equal(fs.readFileSync(configPath, "utf8"), existing);
+  });
+});
+
+test("ensureConfigExists leaves invalid config untouched without reporting it", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = workspaceFor(dir);
+    const configPath = getConfigPath(workspace);
+    const invalid = "version = 1\nwhitelist = [";
+    fs.writeFileSync(configPath, invalid, "utf8");
+
+    assert.deepEqual(await ensureConfigExists(workspace), []);
+    assert.equal(fs.readFileSync(configPath, "utf8"), invalid);
+  });
+});
+
+test("ensureConfigExists reports inability to create a missing config", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = createWorkspace({
+      projectRoot: path.join(dir, "missing-project"),
+      tmpDir: path.join(dir, "tmp"),
+    });
+    const issues = await ensureConfigExists(workspace);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0]?.code, "write_error");
   });
 });

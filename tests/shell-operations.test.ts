@@ -1,103 +1,140 @@
 import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
 import test from "node:test";
 import {
-  buildPowerShellCommand,
-  buildWindowsCommandLine,
-  preparePowerShellEnvironment,
-  quoteWindowsArgument,
-} from "../src/powershell-command.ts";
+  createMxcBashOperations,
+  createMxcPowerShellOperations,
+} from "../src/shell-operations.ts";
+import {
+  createStatusController,
+  PI_MXC_STATUS_KEY,
+} from "../src/status.ts";
+import {
+  configPathFor,
+  recordingStatus,
+  withTempDir,
+} from "./helpers.ts";
 
-test("quoteWindowsArgument follows Windows CreateProcess quoting rules", () => {
-  assert.equal(quoteWindowsArgument(""), '""');
-  assert.equal(quoteWindowsArgument("plain"), "plain");
-  assert.equal(quoteWindowsArgument("a b"), '"a b"');
-  assert.equal(quoteWindowsArgument('a"b'), '"a\\"b"');
-  assert.equal(
-    quoteWindowsArgument("C:\\Program Files\\dir\\"),
-    '"C:\\Program Files\\dir\\\\"',
-  );
-  assert.equal(quoteWindowsArgument('a\\"b'), '"a\\\\\\"b"');
-});
+test(
+  "shell orchestration clears config and sandbox issues as they resolve",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await withTempDir(async (project) => {
+      const configPath = configPathFor(project);
+      await fs.writeFile(configPath, "version = 1\nwhitelist = [", "utf8");
+      const statuses: Array<[string, string | undefined]> = [];
+      const status = createStatusController();
+      status.bind({
+        setStatus(key: string, text: string | undefined) {
+          statuses.push([key, text]);
+        },
+      });
+      let failSpawn = true;
+      const fakeProcess = {
+        standardOutput: null,
+        standardError: null,
+        wait: async () => ({ exitCode: 0, timedOut: false }),
+        kill() {},
+        dispose() {},
+      };
+      const operations = createMxcPowerShellOperations({
+        status,
+        spawn: async () => {
+          if (failSpawn) throw new Error("mxc down");
+          return fakeProcess;
+        },
+        localOperations: {
+          exec: async () => ({ exitCode: 0 }),
+        },
+      });
 
-test("buildWindowsCommandLine joins quoted arguments", () => {
-  assert.equal(
-    buildWindowsCommandLine([
-      "C:\\Program Files\\x.exe",
-      "-Command",
-      'Write-Output "hi"',
-    ]),
-    '"C:\\Program Files\\x.exe" -Command "Write-Output \\"hi\\""',
-  );
-});
+      await operations.exec("cmd", project, { onData() {}, env: process.env });
+      assert.match(statuses.at(-1)?.[1] ?? "", /PowerShell is unsandboxed/);
 
-test("buildPowerShellCommand adds pi's UTF-8 prefix and 5.1 exit suffix", () => {
-  const powershellConfig = {
-    shell: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-    args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"],
-  };
-  const commandLine = buildPowerShellCommand('Write-Output "hi"', powershellConfig);
+      await fs.writeFile(configPath, "version = 1\nwhitelist = []\n", "utf8");
+      failSpawn = false;
+      await operations.exec("cmd", project, { onData() {}, env: process.env });
+      assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
+    });
+  },
+);
 
-  assert.ok(
-    commandLine.startsWith(
-      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}',
-    ),
-  );
-  assert.ok(commandLine.includes('Write-Output \\"hi\\"'));
-  assert.ok(commandLine.includes('NativeCommandError*'));
-  assert.ok(commandLine.endsWith('exit 1"'));
-});
+test(
+  "PowerShell operations fall back to local PowerShell when MXC cannot launch and report status",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await withTempDir(async (project) => {
+      const status = recordingStatus();
+      let localCalls = 0;
+      const output: Buffer[] = [];
+      const operations = createMxcPowerShellOperations({
+        status: status.writer,
+        spawn: async () => {
+          throw new Error("mxc boom");
+        },
+        localOperations: {
+          exec: async (command, _cwd, options) => {
+            localCalls += 1;
+            options.onData(Buffer.from(`local:${command}`));
+            return { exitCode: 7 };
+          },
+        },
+      });
+      const result = await operations.exec("Get-ChildItem", project, {
+        onData: (data) => output.push(data),
+        env: process.env,
+      });
+      assert.equal(localCalls, 1);
+      assert.equal(result.exitCode, 7);
+      assert.equal(Buffer.concat(output).toString("utf8"), "local:Get-ChildItem");
+      assert.ok(
+        status
+          .messages()
+          .some(
+            (message) =>
+              message.includes("PowerShell is unsandboxed") && message.includes("mxc boom"),
+          ),
+      );
+    });
+  },
+);
 
-test("buildPowerShellCommand omits the 5.1 suffix for pwsh and trailing backticks", () => {
-  const pwshConfig = {
-    shell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-    args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"],
-  };
-  const pwshLine = buildPowerShellCommand("Write-Output hi", pwshConfig);
-  assert.ok(!pwshLine.includes("NativeCommandError*"));
-  assert.ok(pwshLine.includes("try { [Console]::OutputEncoding"));
-
-  const windowsCommands = buildPowerShellCommand("Get-ChildItem `", {
-    shell: "powershell.exe",
-    args: ["-NoProfile", "-Command"],
-  });
-  assert.ok(!windowsCommands.includes("NativeCommandError*"));
-});
-
-test("preparePowerShellEnvironment defaults Git SSH to native OpenSSH on Windows", () => {
-  const nativeSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
-  const env = preparePowerShellEnvironment(
-    { PATH: "C:\\Windows" },
-    { platform: "win32", findNativeSsh: () => nativeSsh },
-  );
-
-  assert.equal(env.GIT_SSH_COMMAND, "C:/Windows/System32/OpenSSH/ssh.exe");
-  assert.equal(env.POWERSHELL_TELEMETRY_OPTOUT, "1");
-});
-
-test("preparePowerShellEnvironment preserves existing Git SSH settings", () => {
-  const nativeSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
-  for (const key of ["GIT_SSH_COMMAND", "git_ssh", "GIT_SSH"]) {
-    const env = preparePowerShellEnvironment(
-      { [key]: "custom-ssh" },
-      { platform: "win32", findNativeSsh: () => nativeSsh },
-    );
-
-    assert.equal(env.GIT_SSH_COMMAND, key.toLowerCase() === "git_ssh_command" ? "custom-ssh" : undefined);
-    assert.equal(env[key], "custom-ssh");
-  }
-});
-
-test("preparePowerShellEnvironment leaves Git SSH unset off Windows or without native ssh", () => {
-  const nativeSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
-  const offWindows = preparePowerShellEnvironment(
-    {},
-    { platform: "linux", findNativeSsh: () => nativeSsh },
-  );
-  const missingNativeSsh = preparePowerShellEnvironment(
-    {},
-    { platform: "win32", findNativeSsh: () => undefined },
-  );
-
-  assert.equal(offWindows.GIT_SSH_COMMAND, undefined);
-  assert.equal(missingNativeSsh.GIT_SSH_COMMAND, undefined);
-});
+test(
+  "bash operations fall back to local bash when MXC cannot launch and report status",
+  { skip: process.platform !== "linux" },
+  async () => {
+    await withTempDir(async (project) => {
+      const status = recordingStatus();
+      let localCalls = 0;
+      const output: Buffer[] = [];
+      const operations = createMxcBashOperations({
+        status: status.writer,
+        spawn: async () => {
+          throw new Error("mxc boom");
+        },
+        localOperations: {
+          exec: async (command, _cwd, options) => {
+            localCalls += 1;
+            options.onData(Buffer.from(`local:${command}`));
+            return { exitCode: 7 };
+          },
+        },
+      });
+      const result = await operations.exec("echo hi", project, {
+        onData: (data) => output.push(data),
+        env: process.env,
+      });
+      assert.equal(localCalls, 1);
+      assert.equal(result.exitCode, 7);
+      assert.equal(Buffer.concat(output).toString("utf8"), "local:echo hi");
+      assert.ok(
+        status
+          .messages()
+          .some(
+            (message) =>
+              message.includes("bash is unsandboxed") && message.includes("mxc boom"),
+          ),
+      );
+    });
+  },
+);
