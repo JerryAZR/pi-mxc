@@ -16,6 +16,7 @@ import { errorMessage } from "./util.ts";
 import type { Workspace } from "./workspace.ts";
 import {
   createWriteScopeSet,
+  type RemoveScopeResult,
   type ScopeCoverage,
 } from "./write-scopes.ts";
 
@@ -419,10 +420,7 @@ export async function revokeWriteScopes(
     (target) => !roots.some((root) => root.index === target.index),
   );
 
-  const resultsByIndex = new Map<
-    number,
-    ReturnType<ReturnType<typeof createWriteScopeSet>["removeScope"]>
-  >();
+  const resultsByIndex = new Map<number, RemoveScopeResult>();
   let changed = false;
   const updated = await updateConfig(workspace, (current) => {
     const currentSet = createWriteScopeSet(workspace, current.whitelist);
@@ -431,6 +429,8 @@ export async function revokeWriteScopes(
       resultsByIndex.set(root.index, result);
       if (result.status === "removed") changed = true;
     }
+    // A nested target is below a processed root; no scope can remain under it,
+    // so these calls only classify the post-root outcome.
     for (const target of nestedTargets) {
       resultsByIndex.set(target.index, currentSet.removeScope(target.path));
     }
@@ -439,9 +439,9 @@ export async function revokeWriteScopes(
   });
   if (!updated.ok) return { ok: false, issues: updated.issues };
 
-  const outcomeBase = (
+  const setOutcome = (
     target: { index: number; path: string },
-    result: ReturnType<ReturnType<typeof createWriteScopeSet>["removeScope"]>,
+    result: RemoveScopeResult,
   ): void => {
     const { removedScopes, remainingDefaultRoots } = result;
     const residual =
@@ -495,7 +495,7 @@ export async function revokeWriteScopes(
   };
 
   for (const target of targets) {
-    outcomeBase(target, resultsByIndex.get(target.index)!);
+    setOutcome(target, resultsByIndex.get(target.index)!);
   }
 
   return { ok: true, outcomes: settledOutcomes(outcomes) };
