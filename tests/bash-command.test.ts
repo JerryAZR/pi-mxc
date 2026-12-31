@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildBashCommand,
   buildPosixCommandLine,
+  prepareBashEnvironment,
   quotePosixArgument,
 } from "../src/bash-command.ts";
 
@@ -31,4 +32,55 @@ test("quotePosixArgument single-quotes arguments for POSIX shells", () => {
       }),
     /Unsupported bash command transport/,
   );
+});
+
+test("prepareBashEnvironment defaults Linux Git SSH to a user-owned config", () => {
+  const env = prepareBashEnvironment(
+    { PATH: "/usr/bin" },
+    {
+      platform: "linux",
+      homeDir: "/home/me",
+      findUserSshConfig: () => "/home/me/.ssh/config",
+    },
+  );
+  assert.equal(env.GIT_SSH_COMMAND, `ssh -F '/home/me/.ssh/config'`);
+});
+
+test("prepareBashEnvironment uses /dev/null when no user SSH config exists", () => {
+  const env = prepareBashEnvironment(
+    { PATH: "/usr/bin" },
+    {
+      platform: "linux",
+      homeDir: "/home/me",
+      findUserSshConfig: () => undefined,
+    },
+  );
+  assert.equal(env.GIT_SSH_COMMAND, "ssh -F '/dev/null'");
+});
+
+test("prepareBashEnvironment preserves existing Git SSH settings", () => {
+  for (const key of ["GIT_SSH_COMMAND", "GIT_SSH"]) {
+    const env = prepareBashEnvironment(
+      { [key]: "custom-ssh" },
+      {
+        platform: "linux",
+        homeDir: "/home/me",
+        findUserSshConfig: () => "/home/me/.ssh/config",
+      },
+    );
+    assert.equal(env.GIT_SSH_COMMAND, key === "GIT_SSH_COMMAND" ? "custom-ssh" : undefined);
+    assert.equal(env.GIT_SSH, key === "GIT_SSH" ? "custom-ssh" : undefined);
+  }
+});
+
+test("prepareBashEnvironment leaves Git SSH unset off Linux", () => {
+  const env = prepareBashEnvironment(
+    { PATH: "/usr/bin" },
+    {
+      platform: "win32",
+      homeDir: "/home/me",
+      findUserSshConfig: () => "/home/me/.ssh/config",
+    },
+  );
+  assert.equal(env.GIT_SSH_COMMAND, undefined);
 });

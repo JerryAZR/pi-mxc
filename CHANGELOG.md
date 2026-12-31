@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file.
 - Linux integration coverage for shell policy, config protection, grant reloading, timeouts, abort signals, and symlink escapes.
 - Shell orchestration coverage for local-shell fallback and status reporting.
 - Linux bash sandbox preserves pi's `shellPath` and `shellCommandPrefix` settings.
+- Linux bash commands default `GIT_SSH_COMMAND` to a user-owned `ssh -F` config (or `/dev/null`) to avoid OpenSSH rejecting root-owned system config files inside MXC's user namespace.
 - Network-enabled Linux launches retry once with network disabled before falling back to the local shell.
 
 ### Changed

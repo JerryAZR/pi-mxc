@@ -27,6 +27,7 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
   - On supported Windows hosts, `pi-mxc` removes `bash` from the active tools and activates `powershell` (MSYS2/Git Bash cannot run inside MXC ProcessContainer).
   - Sandboxed Windows commands default `GIT_SSH_COMMAND` to native Windows OpenSSH when available and `GIT_SSH_COMMAND`/`GIT_SSH` are not already set, because Git's bundled MSYS ssh cannot run under MXC.
   - On supported Linux hosts, `pi-mxc` overrides the active `bash` tool with the sandboxed operations, preserves `shellPath` and `shellCommandPrefix` settings, and leaves the active tool list unchanged.
+  - Sandboxed Linux Git commands default `GIT_SSH_COMMAND` to `ssh -F <user ~/.ssh/config, or /dev/null when absent>` when `GIT_SSH_COMMAND`/`GIT_SSH` are unset. Root-owned system SSH config files appear `nobody`-owned inside MXC's user namespace and are rejected by OpenSSH, so this bypasses system-wide SSH configuration. Plain `ssh` inside the sandbox still fails for the same ownership reason unless invoked with `-F`.
   - On unsupported hosts, the existing shell tools are left unchanged and a footer warning says shell execution is not sandboxed.
   - The `write`/`edit` guard and both permission tools remain active regardless of shell sandbox support.
 
@@ -149,6 +150,7 @@ npm run check
 - When MXC cannot launch, shell commands fall back to an unsandboxed local shell instead of being blocked.
 - On Linux, MXC requires every policy path to exist. Missing granted paths are omitted from the shell policy until they exist, and `.pi-mxc.toml` is initialized empty when absent so it can be mounted read-only.
 - On Linux, reads are enabled by mounting accessible top-level host paths read-only, except `/dev` (MXC's synthetic device tree) and paths that are explicitly writable. Writable paths override their read-only ancestors.
+- On Linux, root-owned `/etc/ssh` system configuration is rejected by OpenSSH inside the sandbox because host UID 0 appears as `nobody` in MXC's user namespace. Git SSH works through the user-config `-F` workaround above, losing system-wide SSH config; raw `ssh` requires `-F` explicitly.
 - The config file is project-scoped; approved grants persist, and there are no deny rules or subdirectory carve-outs while a broader grant is active.
 - MXC grants are path-based, not file-scoped. Exact-file-only enforcement is not promised; replacing or creating a granted path as a directory covers its descendants.
 

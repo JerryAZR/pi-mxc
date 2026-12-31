@@ -6,7 +6,10 @@ import {
   type BashOperations,
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
-import { buildBashCommand } from "./bash-command.ts";
+import {
+  buildBashCommand,
+  prepareBashEnvironment,
+} from "./bash-command.ts";
 import { ensureConfigExists } from "./config.ts";
 import { applyConfigStatus, resolveEffectivePolicy } from "./effective-policy.ts";
 import {
@@ -22,7 +25,7 @@ import {
 } from "./powershell-command.ts";
 import { setNetworkDegraded, type StatusWriter } from "./status.ts";
 import { hasSlirp4netns } from "./support.ts";
-import { cleanEnvironment, errorMessage } from "./util.ts";
+import { errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -206,6 +209,6 @@ export function createMxcBashOperations(
     hasLinuxNetwork: options.hasLinuxNetwork ?? (() => hasSlirp4netns()),
     buildCommand: (command) =>
       buildBashCommand(command, getShellConfig(options.shellPath)),
-    prepareEnvironment: (env) => cleanEnvironment(env ?? process.env),
+    prepareEnvironment: prepareBashEnvironment,
   });
 }
