@@ -24,7 +24,7 @@ function activePiTheme(): WarningTheme | undefined {
 }
 
 function formatWarningStatus(text: string): string {
-  const content = `⚠ ${text}`;
+  const content = `⚠  ${text}`;
   const theme = activePiTheme();
   if (theme !== undefined) {
     try {

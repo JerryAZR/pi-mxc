@@ -30,7 +30,7 @@ function withPiTheme<T>(theme: unknown, fn: () => T): T {
 }
 
 function warning(text: string): string {
-  return `\x1b[33m⚠ ${text}\x1b[39m`;
+  return `\x1b[33m⚠  ${text}\x1b[39m`;
 }
 
 function fakeUi() {
@@ -98,7 +98,7 @@ test("status warnings use the active pi warning color when available", () => {
     controller.setIssue("config", "config problem");
     assert.deepEqual(statuses.at(-1), [
       PI_MXC_STATUS_KEY,
-      "\x1b[38;5;11m⚠ config problem\x1b[39m",
+      "\x1b[38;5;11m⚠  config problem\x1b[39m",
     ]);
   });
 });
