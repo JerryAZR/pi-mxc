@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.1] - 2026-12-31
+
+### Fixed
+
+- Sandboxed Windows shell commands now pass forward-slash paths to `GIT_SSH_COMMAND`, so Git for Windows executes native OpenSSH directly instead of invoking MSYS `sh.exe`, which cannot run under MXC ProcessContainer.
+
+### CI
+
+- The publish workflow now runs the reusable CI workflow (Ubuntu and Windows) and only publishes after both checks pass.
+- Added MXC integration coverage for sandboxed Git SSH behavior.
+
 ## [0.2.0] - 2026-12-31
 
 ### Changed
