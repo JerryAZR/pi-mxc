@@ -373,7 +373,6 @@ export async function revokeWriteScopes(
     return { ok: false, issues: resolved.issues };
   }
 
-  const policy = resolved.policy;
   const prepared = await prepareInputs(workspace, params.paths);
   const outcomes = new Array<RevokeWriteAccessOutcome | undefined>(prepared.length);
   const targets: Array<{ index: number; path: string }> = [];
@@ -405,49 +404,59 @@ export async function revokeWriteScopes(
     return { ok: true, outcomes: settledOutcomes(outcomes) };
   }
 
-  // Apply broader paths first so nested targets see the result of their
-  // ancestor's removal and each removed scope is attributed to the step that
-  // actually removed it. Length ordering is sufficient because an ancestor
-  // path is always shorter than its descendants after normalization.
-  const sortedTargets = [...targets].sort((a, b) => a.path.length - b.path.length);
-  const finalScopeSet = policy.cloneScopeSet();
+  // Reduce nested requested targets to their top-most requested ancestor.
+  // Removing those roots covers every requested path; nested inputs then only
+  // need an outcome derived from the post-root state.
+  const roots = targets.filter(
+    (target) =>
+      !targets.some(
+        (other) =>
+          other.index !== target.index &&
+          isStrictPathWithin(other.path, target.path, workspace.flavor),
+      ),
+  );
+  const nestedTargets = targets.filter(
+    (target) => !roots.some((root) => root.index === target.index),
+  );
+
   const resultsByIndex = new Map<
     number,
-    ReturnType<typeof finalScopeSet.removeScope>
+    ReturnType<ReturnType<typeof createWriteScopeSet>["removeScope"]>
   >();
   let changed = false;
-  for (const target of sortedTargets) {
-    const result = finalScopeSet.removeScope(target.path);
-    resultsByIndex.set(target.index, result);
-    if (result.status === "removed") changed = true;
-  }
+  const updated = await updateConfig(workspace, (current) => {
+    const currentSet = createWriteScopeSet(workspace, current.whitelist);
+    for (const root of roots) {
+      const result = currentSet.removeScope(root.path);
+      resultsByIndex.set(root.index, result);
+      if (result.status === "removed") changed = true;
+    }
+    for (const target of nestedTargets) {
+      resultsByIndex.set(target.index, currentSet.removeScope(target.path));
+    }
+    if (!changed) return null;
+    return { ...current, whitelist: [...currentSet.scopes] };
+  });
+  if (!updated.ok) return { ok: false, issues: updated.issues };
 
-  if (changed) {
-    const updated = await updateConfig(workspace, (current) => {
-      const currentSet = createWriteScopeSet(workspace, current.whitelist);
-      let currentChanged = false;
-      for (const target of sortedTargets) {
-        if (currentSet.removeScope(target.path).status === "removed") {
-          currentChanged = true;
-        }
-      }
-      if (!currentChanged) return null;
-      return { ...current, whitelist: [...currentSet.scopes] };
-    });
-    if (!updated.ok) return { ok: false, issues: updated.issues };
-  }
-
-  for (const target of targets) {
-    const result = resultsByIndex.get(target.index)!;
+  const outcomeBase = (
+    target: { index: number; path: string },
+    result: ReturnType<ReturnType<typeof createWriteScopeSet>["removeScope"]>,
+  ): void => {
     const { removedScopes, remainingDefaultRoots } = result;
+    const residual =
+      remainingDefaultRoots.length > 0
+        ? { remainingWritableRoots: remainingDefaultRoots }
+        : {};
 
     if (result.status === "covered_by_default") {
       outcomes[target.index] = {
         path: target.path,
         status: "permanently_writable",
         coveredBy: result.coverage!.scope,
+        ...residual,
       };
-      continue;
+      return;
     }
 
     if (result.status === "covered_by_ancestor") {
@@ -455,8 +464,9 @@ export async function revokeWriteScopes(
         path: target.path,
         status: "covered_by_ancestor",
         coveredBy: result.coverage!.scope,
+        ...residual,
       };
-      continue;
+      return;
     }
 
     if (remainingDefaultRoots.length > 0) {
@@ -466,7 +476,7 @@ export async function revokeWriteScopes(
         ...(removedScopes.length > 0 ? { removedScopes } : {}),
         remainingWritableRoots: remainingDefaultRoots,
       };
-      continue;
+      return;
     }
 
     if (result.status === "removed") {
@@ -475,13 +485,17 @@ export async function revokeWriteScopes(
         status: "revoked",
         removedScopes,
       };
-      continue;
+      return;
     }
 
     outcomes[target.index] = {
       path: target.path,
       status: "already_revoked",
     };
+  };
+
+  for (const target of targets) {
+    outcomeBase(target, resultsByIndex.get(target.index)!);
   }
 
   return { ok: true, outcomes: settledOutcomes(outcomes) };

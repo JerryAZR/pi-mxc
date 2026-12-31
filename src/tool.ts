@@ -86,6 +86,9 @@ function requestResultIsError(result: RequestWriteAccessResult): boolean {
 }
 
 function formatRevokeOutcome(outcome: RevokeWriteAccessOutcome): string {
+  const residual = outcome.remainingWritableRoots?.length
+    ? `; still writable: ${outcome.remainingWritableRoots.join(", ")}`
+    : "";
   switch (outcome.status) {
     case "revoked": {
       const removed = outcome.removedScopes?.length
@@ -98,9 +101,9 @@ function formatRevokeOutcome(outcome: RevokeWriteAccessOutcome): string {
         outcome.reason !== undefined ? ` (${outcome.reason})` : ""
       }`;
     case "covered_by_ancestor":
-      return `- ${outcome.path}: still writable via ${outcome.coveredBy}; revoke ${outcome.coveredBy} to remove access`;
+      return `- ${outcome.path}: still writable via ${outcome.coveredBy}; revoke ${outcome.coveredBy} to remove access${residual}`;
     case "permanently_writable":
-      return `- ${outcome.path}: still writable via ${outcome.coveredBy} (default writable root); cannot be revoked`;
+      return `- ${outcome.path}: still writable via ${outcome.coveredBy} (default writable root); cannot be revoked${residual}`;
     case "partially_revoked": {
       const removed = outcome.removedScopes?.length
         ? ` (removed ${outcome.removedScopes.join(", ")})`

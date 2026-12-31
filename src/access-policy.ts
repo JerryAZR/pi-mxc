@@ -8,7 +8,6 @@ import type { Workspace } from "./workspace.ts";
 import {
   createWriteScopeSet,
   type ScopeCoverage,
-  type WriteScopeSet,
 } from "./write-scopes.ts";
 
 export type WriteDenialReason = "protected_config" | "outside_writable_roots";
@@ -22,7 +21,6 @@ export interface AccessPolicy {
   readonly whitelist: readonly string[];
   findCoverage(target: string): ScopeCoverage | undefined;
   findDescendantScopes(target: string): string[];
-  cloneScopeSet(): WriteScopeSet;
   checkWritable(target: string): WritableAccess;
   toMxcFilesystemPolicy(): FilesystemPolicy;
 }
@@ -66,9 +64,6 @@ export function createAccessPolicy(
     },
     findDescendantScopes(target) {
       return scopeSet.findDescendantScopes(target);
-    },
-    cloneScopeSet() {
-      return scopeSet.clone();
     },
     checkWritable(target) {
       if (isConfigPath(workspace, target)) {

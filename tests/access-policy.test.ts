@@ -149,10 +149,6 @@ test("nested whitelist entries canonicalize and parent grants keep config protec
     reason: "protected_config",
   });
 
-  const clone = parentGrant.cloneScopeSet();
-  clone.addScope("D:\\CloneOnly");
-  assert.deepEqual(parentGrant.whitelist, ["C:\\Work"]);
-  assert.deepEqual(clone.scopes, ["C:\\Work", "D:\\CloneOnly"]);
 });
 
 test("path grants cover the exact path and reject siblings", () => {

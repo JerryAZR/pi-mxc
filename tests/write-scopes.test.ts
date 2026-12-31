@@ -229,16 +229,6 @@ test("removeScope reports residual default roots on refusal statuses", () => {
   });
 });
 
-test("clone creates an independent scope set", () => {
-  const original = createWriteScopeSet(posixWorkspace(), ["/ext/repo"]);
-  const clone = original.clone();
-  clone.addScope("/ext/other");
-  clone.removeScope("/ext/repo");
-
-  assert.deepEqual(original.scopes, ["/ext/repo"]);
-  assert.deepEqual(clone.scopes, ["/ext/other"]);
-});
-
 test("removeScope reports default roots strictly below a removed ancestor grant", () => {
   const workspace = posixWorkspace("/parent/project", "/tmp");
   const set = createWriteScopeSet(workspace, ["/parent"]);

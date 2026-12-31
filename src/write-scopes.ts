@@ -55,7 +55,6 @@ export interface WriteScopeSet {
   findDescendantScopes(target: string): string[];
   addScope(target: string): AddScopeResult;
   removeScope(target: string): RemoveScopeResult;
-  clone(): WriteScopeSet;
 }
 
 /**
@@ -165,9 +164,6 @@ export function createWriteScopeSet(
     findDescendantScopes,
     addScope,
     removeScope,
-    clone() {
-      return createWriteScopeSet(workspace, scopes);
-    },
   };
 
   for (const rawScope of rawScopes) {

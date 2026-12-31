@@ -643,6 +643,52 @@ test("revoke reports default roots strictly below a removed grant as partially r
   });
 });
 
+test("revoke propagates residual default roots on refusal outcomes", async () => {
+  await withEnv(async (env) => {
+    const team = path.join(env.outside, "team");
+    const projectRoot = path.join(team, "repo");
+    const tmpDir = path.join(env.other, "tmp");
+    fs.mkdirSync(projectRoot, { recursive: true });
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const workspace = createWorkspace({ projectRoot, tmpDir, cwd: projectRoot });
+    await saveConfig(workspace, { version: 1, whitelist: [env.outside] });
+
+    const ancestor = await runRevoke(env, [team], { workspace });
+    assert.equal(ancestor.ok, true);
+    if (!ancestor.ok) return;
+    assert.deepEqual(ancestor.outcomes, [
+      {
+        path: team,
+        status: "covered_by_ancestor",
+        coveredBy: env.outside,
+        remainingWritableRoots: [projectRoot],
+      },
+    ]);
+
+    const nestedProject = path.join(env.other, "nested-team");
+    const nestedTmp = path.join(nestedProject, "tmp");
+    fs.mkdirSync(nestedTmp, { recursive: true });
+    const nestedWorkspace = createWorkspace({
+      projectRoot: nestedProject,
+      tmpDir: nestedTmp,
+      cwd: nestedProject,
+    });
+    const nested = await runRevoke(env, [nestedProject], {
+      workspace: nestedWorkspace,
+    });
+    assert.equal(nested.ok, true);
+    if (!nested.ok) return;
+    assert.deepEqual(nested.outcomes, [
+      {
+        path: nestedProject,
+        status: "permanently_writable",
+        coveredBy: nestedProject,
+        remainingWritableRoots: [nestedTmp],
+      },
+    ]);
+  });
+});
+
 test("revoke is idempotent and reports already_revoked when nothing was writable", async () => {
   await withEnv(async (env) => {
     await saveConfig(env.workspace, { version: 1, whitelist: [env.outside] });
