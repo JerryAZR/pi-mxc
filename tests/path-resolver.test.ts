@@ -188,14 +188,10 @@ test("resolved real paths are consistent with access policy queries", async () =
       coveredBy: project,
     });
 
-    const tempTarget = await resolveAgentPath(
-      stillWindows() ? "/tmp/new.txt" : path.join(tmp, "new.txt"),
-      project,
-      {
-        flavor: currentPathFlavor(),
-        tmpDir: tmp,
-      },
-    );
+    const tempTarget = await resolveAgentPath("/tmp/new.txt", project, {
+      flavor: currentPathFlavor(),
+      tmpDir: tmp,
+    });
     assert.deepEqual(policy.checkWritable(tempTarget), {
       allowed: true,
       coveredBy: tmp,
