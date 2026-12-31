@@ -9,10 +9,10 @@ import { currentPathFlavor } from "../src/paths.ts";
 import { createStatusController } from "../src/status.ts";
 import { guardWriteOrEditToolCall } from "../src/write-guard.ts";
 import { createWorkspace } from "../src/workspace.ts";
-import { makeTempDir } from "./helpers.ts";
+import { canonicalPathSync, makeTempDir } from "./helpers.ts";
 
 function createEnv() {
-  const base = fs.realpathSync(makeTempDir(".test-tmp-guard-", process.cwd()));
+  const base = canonicalPathSync(makeTempDir(".test-tmp-guard-", process.cwd()));
   const project = path.join(base, "project");
   const outside = path.join(base, "outside");
   fs.mkdirSync(project);
@@ -175,7 +175,7 @@ test("maps Git Bash /tmp paths and rewrites the tool input on Windows", async ()
     const event = writeEvent("/tmp/pi-mxc-guard-test.txt");
     const result = await guardWriteOrEditToolCall(event, context(env.project));
     assert.equal(result, undefined);
-    const expected = path.join(fs.realpathSync(os.tmpdir()), "pi-mxc-guard-test.txt");
+    const expected = path.join(canonicalPathSync(os.tmpdir()), "pi-mxc-guard-test.txt");
     if (process.platform === "win32") {
       assert.equal(event.input.path, expected);
     } else {

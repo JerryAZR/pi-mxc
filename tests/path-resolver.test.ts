@@ -12,7 +12,7 @@ import {
 import { currentPathFlavor } from "../src/paths.ts";
 import { createAccessPolicy } from "../src/access-policy.ts";
 import { createWorkspace } from "../src/workspace.ts";
-import { makeTempDir } from "./helpers.ts";
+import { canonicalPathSync, makeTempDir } from "./helpers.ts";
 
 const isWindows = process.platform === "win32";
 
@@ -114,7 +114,7 @@ test("converts file URLs and strips trailing separators", () => {
 });
 
 test("resolveRealPath canonicalizes existing paths and nearest existing ancestors", async () => {
-  const base = fs.realpathSync(makeTempDir("pi-mxc-resolver-"));
+  const base = canonicalPathSync(makeTempDir("pi-mxc-resolver-"));
   try {
     const realDir = path.join(base, "real");
     const linkDir = path.join(base, "link");
@@ -144,7 +144,7 @@ test("resolveRealPath canonicalizes existing paths and nearest existing ancestor
 });
 
 test("resolveAgentPath canonicalizes symlinks after normalizing the input", async () => {
-  const base = fs.realpathSync(makeTempDir("pi-mxc-resolver-"));
+  const base = canonicalPathSync(makeTempDir("pi-mxc-resolver-"));
   try {
     const realHome = path.join(base, "home");
     const linkHome = path.join(base, "home-link");
@@ -164,7 +164,7 @@ test("resolveAgentPath canonicalizes symlinks after normalizing the input", asyn
 });
 
 test("resolved real paths are consistent with access policy queries", async () => {
-  const base = fs.realpathSync(makeTempDir("pi-mxc-resolver-"));
+  const base = canonicalPathSync(makeTempDir("pi-mxc-resolver-"));
   try {
     const project = path.join(base, "project");
     const outside = path.join(base, "outside");
@@ -212,7 +212,7 @@ test("resolved real paths are consistent with access policy queries", async () =
 });
 
 test("resolveAgentPath fails closed on dangling symlinks", async () => {
-  const base = fs.realpathSync(makeTempDir("pi-mxc-resolver-"));
+  const base = canonicalPathSync(makeTempDir("pi-mxc-resolver-"));
   try {
     const link = path.join(base, "dangling");
     fs.symlinkSync(

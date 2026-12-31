@@ -6,6 +6,11 @@ export function makeTempDir(prefix = "pi-mxc-test-", parent = os.tmpdir()): stri
   return fs.mkdtempSync(path.join(parent, prefix));
 }
 
+/** Match production's async realpath, which expands Windows 8.3 short names. */
+export function canonicalPathSync(target: string): string {
+  return fs.realpathSync.native(target);
+}
+
 export async function withTempDir(
   fn: (dir: string) => Promise<void>,
   options: { prefix?: string; parent?: string } = {},

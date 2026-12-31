@@ -13,7 +13,7 @@ import {
   type RevokeWriteAccessResult,
 } from "../src/permissions.ts";
 import { createWorkspace, type Workspace } from "../src/workspace.ts";
-import { makeTempDir } from "./helpers.ts";
+import { canonicalPathSync, makeTempDir } from "./helpers.ts";
 
 interface TestEnv {
   base: string;
@@ -26,7 +26,7 @@ interface TestEnv {
 }
 
 function createEnv(): TestEnv {
-  const base = fs.realpathSync(makeTempDir("pi-mxc-perm-"));
+  const base = canonicalPathSync(makeTempDir("pi-mxc-perm-"));
   const projectRoot = path.join(base, "project");
   const tmpDir = path.join(base, "tmp");
   const outside = path.join(base, "outside");
@@ -306,8 +306,8 @@ test("request resolves symlinks to real paths", async () => {
     fs.mkdirSync(realDir);
     fs.writeFileSync(realFile, "x");
     fs.symlinkSync(realDir, link, process.platform === "win32" ? "junction" : "dir");
-    const realDirPath = fs.realpathSync(realDir);
-    const realFilePath = fs.realpathSync(realFile);
+    const realDirPath = canonicalPathSync(realDir);
+    const realFilePath = canonicalPathSync(realFile);
     const requests: ApprovalRequest[] = [];
     const result = await runRequest(env, [link, pathToFileURL(realFile).href], {
       confirm: async (request) => {
