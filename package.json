@@ -1,6 +1,6 @@
 {
   "name": "pi-mxc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "pi extension that sandboxes tool execution with MXC and manages writable directories",
   "type": "module",
   "main": "./index.ts",
@@ -23,7 +23,8 @@
   ],
   "files": [
     "index.ts",
-    "src"
+    "src",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24.0.0"
