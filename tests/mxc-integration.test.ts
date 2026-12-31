@@ -174,7 +174,7 @@ test(
 );
 
 test(
-  "file and directory whitelist entries cover expected paths only",
+  "path-region whitelist entries cover expected paths only",
   { skip: integrationSkip },
   async () => {
     await withTempDir(

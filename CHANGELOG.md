@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file.
 - Write access is now managed as path-region scopes: granting a path covers that path and its descendants.
 - Granting a broader path supersedes narrower descendant grants; granting an already-covered path is a no-op.
 - Revoking a path removes grants at or below it and reports when access cannot be revoked (`covered_by_ancestor`, default writable roots, or partial revocation).
-- Effective policy now uses canonical scope management shared with configuration loading, write/edit guarding, and MXC policy export.
+- Effective policy now uses canonical scope management for write/edit guarding, permission updates, and MXC policy export.
 
 ### Documentation
 
