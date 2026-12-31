@@ -14,7 +14,7 @@ import { createAccessPolicy } from "../src/access-policy.ts";
 import { createWorkspace } from "../src/workspace.ts";
 import { makeTempDir } from "./helpers.ts";
 
-const windowsOnly = process.platform === "win32";
+const isWindows = process.platform === "win32";
 
 test("normalizes relative paths against cwd", () => {
   assert.equal(
@@ -120,7 +120,7 @@ test("resolveRealPath canonicalizes existing paths and nearest existing ancestor
     const linkDir = path.join(base, "link");
     fs.mkdirSync(realDir);
     fs.writeFileSync(path.join(realDir, "existing.txt"), "x");
-    fs.symlinkSync(realDir, linkDir, stillWindows() ? "junction" : "dir");
+    fs.symlinkSync(realDir, linkDir, isWindows ? "junction" : "dir");
 
     assert.equal(
       await resolveRealPath(path.join(realDir, "existing.txt")),
@@ -149,7 +149,7 @@ test("resolveAgentPath canonicalizes symlinks after normalizing the input", asyn
     const realHome = path.join(base, "home");
     const linkHome = path.join(base, "home-link");
     fs.mkdirSync(realHome);
-    fs.symlinkSync(realHome, linkHome, stillWindows() ? "junction" : "dir");
+    fs.symlinkSync(realHome, linkHome, isWindows ? "junction" : "dir");
 
     assert.equal(
       await resolveAgentPath("~/new.txt", base, {
@@ -173,7 +173,7 @@ test("resolved real paths are consistent with access policy queries", async () =
     fs.mkdirSync(project);
     fs.mkdirSync(outside);
     fs.mkdirSync(tmp);
-    fs.symlinkSync(outside, escape, stillWindows() ? "junction" : "dir");
+    fs.symlinkSync(outside, escape, isWindows ? "junction" : "dir");
 
     const workspace = createWorkspace({
       projectRoot: project,
@@ -188,10 +188,14 @@ test("resolved real paths are consistent with access policy queries", async () =
       coveredBy: project,
     });
 
-    const tempTarget = await resolveAgentPath("/tmp/new.txt", project, {
-      flavor: currentPathFlavor(),
-      tmpDir: tmp,
-    });
+    const tempTarget = await resolveAgentPath(
+      isWindows ? "/tmp/new.txt" : path.join(tmp, "new.txt"),
+      project,
+      {
+        flavor: currentPathFlavor(),
+        tmpDir: tmp,
+      },
+    );
     assert.deepEqual(policy.checkWritable(tempTarget), {
       allowed: true,
       coveredBy: tmp,
@@ -214,7 +218,7 @@ test("resolveAgentPath fails closed on dangling symlinks", async () => {
     fs.symlinkSync(
       path.join(base, "missing-target"),
       link,
-      stillWindows() ? "junction" : "dir",
+      isWindows ? "junction" : "dir",
     );
     await assert.rejects(resolveAgentPath(link, base), /symlink/i);
     await assert.rejects(resolveAgentPath(path.join(link, "child.txt"), base), /symlink/i);
@@ -223,6 +227,3 @@ test("resolveAgentPath fails closed on dangling symlinks", async () => {
   }
 });
 
-function stillWindows(): boolean {
-  return windowsOnly;
-}
