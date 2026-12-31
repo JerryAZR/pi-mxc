@@ -165,7 +165,7 @@ export function createRevokeWriteAccessTool() {
     name: REVOKE_WRITE_ACCESS_TOOL_NAME,
     label: "Revoke write access",
     description:
-      "Revoke write access to paths and their descendants. Reports access that cannot be revoked or remains writable.",
+      "Revoke write access to paths and their descendants when it is no longer needed.",
     promptSnippet: "Revoke write access to files or directories",
     parameters: revokeWriteAccessSchema,
     executionMode: "sequential",
