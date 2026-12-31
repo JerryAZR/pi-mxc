@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   createStatusController,
   PI_MXC_STATUS_KEY,
+  setNetworkDegraded,
 } from "../src/status.ts";
 
 const PI_THEME_KEY = Symbol.for("@earendil-works/pi-coding-agent:theme");
@@ -139,4 +140,15 @@ test("status controller clears all issues on session reset and detaches on shutd
   controller.unbind();
   controller.setIssue("config", "late problem");
   assert.equal(statuses.length, beforeUnbind);
+});
+
+test("setNetworkDegraded sets and clears the network status", () => {
+  const controller = createStatusController();
+  const { ui, statuses } = fakeUi();
+  controller.bind(ui);
+
+  setNetworkDegraded(controller, true);
+  assert.match(statuses.at(-1)?.[1] ?? "", /slirp4netns/);
+  setNetworkDegraded(controller, false);
+  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
 });

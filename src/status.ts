@@ -38,6 +38,9 @@ function formatWarningStatus(text: string): string {
 
 export type StatusSource = "availability" | "sandbox" | "config" | "network";
 
+const NETWORK_DISABLED_MESSAGE =
+  "slirp4netns was not found; shell network access is disabled in the sandbox";
+
 const STATUS_PRIORITY: readonly StatusSource[] = [
   "availability",
   "sandbox",
@@ -58,6 +61,15 @@ export interface StatusController extends StatusWriter {
   bind(ui: StatusUi): void;
   unbind(): void;
   clearAll(): void;
+}
+
+/** Publish or clear the Linux network-degradation footer warning. */
+export function setNetworkDegraded(
+  status: StatusWriter,
+  degraded: boolean,
+): void {
+  if (degraded) status.setIssue("network", NETWORK_DISABLED_MESSAGE);
+  else status.clearIssue("network");
 }
 
 /**

@@ -9,7 +9,7 @@ import {
   createMxcBashOperations,
   createMxcPowerShellOperations,
 } from "./shell-operations.ts";
-import type { StatusController } from "./status.ts";
+import { setNetworkDegraded, type StatusController } from "./status.ts";
 import { detectMxcSupport, type MxcSupport } from "./support.ts";
 
 export interface SessionToolDependencies {
@@ -94,9 +94,7 @@ export function registerSessionTools(
     }
 
     status.clearAll();
-    if (support.warnings !== undefined && support.warnings.length > 0) {
-      status.setIssue("network", support.warnings.join("; "));
-    }
+    setNetworkDegraded(status, support.networkDisabled === true);
   });
 
   pi.on("session_shutdown", () => {

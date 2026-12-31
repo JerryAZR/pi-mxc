@@ -20,7 +20,7 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
 - **Node.js `>=24.0.0`** — the SDK-wide minimum.
 - **Windows shell sandboxing** additionally requires MXC ProcessContainer support and a Node version supported by MXC's native stdio transport:
   - Node 24.21+ on the Node 24 line, or Node 26.8+.
-- **Linux shell sandboxing** requires MXC's Bubblewrap backend (`bwrap`). Outbound network access additionally requires host `slirp4netns`:
+- **Linux shell sandboxing** requires MXC's Bubblewrap backend (`bwrap`). Installing Bubblewrap after a session starts requires a new session/reload before the sandboxed shell tool is registered. Outbound network access additionally requires host `slirp4netns`:
   - When `slirp4netns` is missing, shell commands still run inside the sandbox with network access disabled, and the footer reports that degradation.
 - Shell sandboxing is implemented on **Windows and Linux**; macOS is not implemented yet.
   - On supported Windows hosts, `pi-mxc` removes `bash` from the active tools and activates `powershell` (MSYS2/Git Bash cannot run inside MXC ProcessContainer).
@@ -129,7 +129,7 @@ Session status appears in pi's footer under the `pi-mxc` key. When multiple issu
 3. Config errors (`config`)
 4. Network degradation such as missing `slirp4netns` on Linux (`network`)
 
-If MXC is unavailable, the local shell (`powershell` on Windows, `bash` on Linux) runs without the sandbox and the footer reports that it is unsandboxed. The user can decide whether to continue. On Linux, if `slirp4netns` is missing, the footer reports that shell network access is disabled in the sandbox; this clears once the dependency is available.
+If MXC is unavailable, the local shell (`powershell` on Windows, `bash` on Linux) runs without the sandbox and the footer reports that it is unsandboxed. The user can decide whether to continue. On Linux, if `slirp4netns` is missing, the footer reports that shell network access is disabled in the sandbox; this is rechecked per command and clears on the next successful launch once the dependency is available. Backend availability and Node-version support are session-scoped.
 
 ## Development
 

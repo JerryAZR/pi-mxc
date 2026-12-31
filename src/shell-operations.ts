@@ -19,11 +19,8 @@ import {
   buildPowerShellCommand,
   preparePowerShellEnvironment,
 } from "./powershell-command.ts";
-import type { StatusWriter } from "./status.ts";
-import {
-  hasSlirp4netns,
-  LINUX_NETWORK_DISABLED_WARNING,
-} from "./support.ts";
+import { setNetworkDegraded, type StatusWriter } from "./status.ts";
+import { hasSlirp4netns } from "./support.ts";
 import { cleanEnvironment, errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
@@ -123,8 +120,8 @@ function createMxcShellOperations(
           ...(config.spawn !== undefined ? { spawn: config.spawn } : {}),
           onSpawned: () => {
             status?.clearIssue("sandbox");
-            if (linuxNetworkDisabled) {
-              status?.setIssue("network", LINUX_NETWORK_DISABLED_WARNING);
+            if (status !== undefined) {
+              setNetworkDegraded(status, linuxNetworkDisabled);
             }
           },
         });

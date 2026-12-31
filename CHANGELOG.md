@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - Linux shell sandboxing through MXC's Bubblewrap backend. `pi-mxc` now overrides the active `bash` tool with sandboxed operations and leaves the active tool list unchanged.
-- Linux network degradation handling: when `slirp4netns` is missing, commands still run sandboxed with network denied and the footer reports the degradation.
+- Linux network degradation handling: when `slirp4netns` is missing, commands still run sandboxed with network denied and the footer reports the degradation. The warning clears on the next successful launch once `slirp4netns` becomes available.
 - `ensureConfigExists` initializes an empty `.pi-mxc.toml` before launching the sandboxed shell so the config can be mounted read-only.
 - Linux integration coverage for shell policy, config protection, grant reloading, timeouts, abort signals, and symlink escapes.
 - Shell orchestration coverage for local-shell fallback and status reporting.

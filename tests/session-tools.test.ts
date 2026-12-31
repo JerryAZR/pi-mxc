@@ -63,9 +63,7 @@ test("detectMxcSupport gates Linux by Bubblewrap and reports missing slirp4netns
     getPlatformSupport: bubblewrapProbe,
     hasLinuxNetwork: () => false,
   });
-  assert.equal(noNetwork.supported, true);
-  assert.match(noNetwork.warnings?.join(" ") ?? "", /slirp4netns/);
-  assert.match(noNetwork.warnings?.join(" ") ?? "", /network access is disabled/);
+  assert.deepEqual(noNetwork, { supported: true, networkDisabled: true });
 
   const unavailable = await detectMxcSupport("linux", "24.0.0", {
     getPlatformSupport: () => ({
@@ -263,7 +261,7 @@ test("session_start reports Linux network degradation while keeping the shell sa
     platform: "linux",
     detectSupport: async () => ({
       supported: true,
-      warnings: ["slirp4netns was not found; shell network access is disabled in the sandbox"],
+      networkDisabled: true,
     }),
     createBashOperations: () => ({
       exec: async () => ({ exitCode: 0 }),

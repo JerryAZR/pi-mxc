@@ -5,7 +5,7 @@ import { errorMessage } from "./util.ts";
 export interface MxcSupport {
   supported: boolean;
   reason?: string;
-  warnings?: string[];
+  networkDisabled?: boolean;
 }
 
 export interface PlatformSupportProbe {
@@ -20,9 +20,6 @@ export interface SupportDependencies {
     | Promise<PlatformSupportProbe>;
   hasLinuxNetwork?: () => boolean;
 }
-
-export const LINUX_NETWORK_DISABLED_WARNING =
-  "slirp4netns was not found; shell network access is disabled in the sandbox";
 
 const MXC_EXECUTABLE_FALLBACK_DIRS = [
   "/usr/local/sbin",
@@ -126,11 +123,7 @@ async function detectLinuxSupport(
   const hasNetwork = (dependencies.hasLinuxNetwork ?? hasSlirp4netns)();
   return {
     supported: true,
-    ...(hasNetwork
-      ? {}
-      : {
-          warnings: [LINUX_NETWORK_DISABLED_WARNING],
-        }),
+    ...(hasNetwork ? {} : { networkDisabled: true }),
   };
 }
 

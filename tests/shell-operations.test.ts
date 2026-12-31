@@ -8,6 +8,7 @@ import {
 import {
   createStatusController,
   PI_MXC_STATUS_KEY,
+  setNetworkDegraded,
 } from "../src/status.ts";
 import {
   configPathFor,
@@ -135,6 +136,40 @@ test(
               message.includes("bash is unsandboxed") && message.includes("mxc boom"),
           ),
       );
+    });
+  },
+);
+
+test(
+  "bash operations clear a stale network warning after a successful spawn",
+  { skip: process.platform !== "linux" },
+  async () => {
+    await withTempDir(async (project) => {
+      const statuses: Array<[string, string | undefined]> = [];
+      const status = createStatusController();
+      status.bind({
+        setStatus(key: string, value: string | undefined) {
+          statuses.push([key, value]);
+        },
+      });
+      setNetworkDegraded(status, true);
+      const operations = createMxcBashOperations({
+        status,
+        hasLinuxNetwork: () => true,
+        spawn: async () => ({
+          standardOutput: null,
+          standardError: null,
+          wait: async () => ({ exitCode: 0, timedOut: false }),
+          kill() {},
+          dispose() {},
+        }),
+      });
+
+      await operations.exec("echo hi", project, {
+        onData() {},
+        env: process.env,
+      });
+      assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
     });
   },
 );
