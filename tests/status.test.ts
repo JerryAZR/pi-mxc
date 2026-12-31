@@ -5,6 +5,34 @@ import {
   PI_MXC_STATUS_KEY,
 } from "../src/status.ts";
 
+const PI_THEME_KEY = Symbol.for("@earendil-works/pi-coding-agent:theme");
+const PI_THEME_KEY_OLD = Symbol.for("@mariozechner/pi-coding-agent:theme");
+
+function withPiTheme<T>(theme: unknown, fn: () => T): T {
+  const previous = Reflect.get(globalThis, PI_THEME_KEY);
+  const previousOld = Reflect.get(globalThis, PI_THEME_KEY_OLD);
+  Reflect.set(globalThis, PI_THEME_KEY, theme);
+  Reflect.set(globalThis, PI_THEME_KEY_OLD, theme);
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) {
+      Reflect.deleteProperty(globalThis, PI_THEME_KEY);
+    } else {
+      Reflect.set(globalThis, PI_THEME_KEY, previous);
+    }
+    if (previousOld === undefined) {
+      Reflect.deleteProperty(globalThis, PI_THEME_KEY_OLD);
+    } else {
+      Reflect.set(globalThis, PI_THEME_KEY_OLD, previousOld);
+    }
+  }
+}
+
+function warning(text: string): string {
+  return `\x1b[33m⚠ ${text}\x1b[39m`;
+}
+
 function fakeUi() {
   const statuses: Array<[string, string | undefined]> = [];
   return {
@@ -17,28 +45,62 @@ function fakeUi() {
   };
 }
 
-test("status controller renders one issue by priority", () => {
+test("status controller renders one warning-formatted issue by priority", () => {
   const controller = createStatusController();
   const { ui, statuses } = fakeUi();
   controller.bind(ui);
 
   controller.setIssue("config", "config problem");
-  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, "config problem"]);
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("config problem"),
+  ]);
 
   controller.setIssue("sandbox", "sandbox problem");
-  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, "sandbox problem"]);
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("sandbox problem"),
+  ]);
 
   controller.setIssue("availability", "availability problem");
-  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, "availability problem"]);
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("availability problem"),
+  ]);
 
   controller.clearIssue("availability");
-  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, "sandbox problem"]);
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("sandbox problem"),
+  ]);
 
   controller.clearIssue("sandbox");
-  assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, "config problem"]);
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("config problem"),
+  ]);
 
   controller.clearIssue("config");
   assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
+});
+
+test("status warnings use the active pi warning color when available", () => {
+  const fakeTheme = {
+    fg(token: string, text: string): string {
+      return token === "warning" ? `\x1b[38;5;11m${text}\x1b[39m` : text;
+    },
+  };
+  const controller = createStatusController();
+  const { ui, statuses } = fakeUi();
+
+  withPiTheme(fakeTheme, () => {
+    controller.bind(ui);
+    controller.setIssue("config", "config problem");
+    assert.deepEqual(statuses.at(-1), [
+      PI_MXC_STATUS_KEY,
+      "\x1b[38;5;11m⚠ config problem\x1b[39m",
+    ]);
+  });
 });
 
 test("status controller clears all issues on session reset and detaches on shutdown", () => {
@@ -46,6 +108,10 @@ test("status controller clears all issues on session reset and detaches on shutd
   const { ui, statuses } = fakeUi();
   controller.bind(ui);
   controller.setIssue("config", "config problem");
+  assert.deepEqual(statuses.at(-1), [
+    PI_MXC_STATUS_KEY,
+    warning("config problem"),
+  ]);
 
   controller.clearAll();
   assert.deepEqual(statuses.at(-1), [PI_MXC_STATUS_KEY, undefined]);
