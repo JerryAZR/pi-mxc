@@ -62,8 +62,12 @@ test("compilePolicy maps policy, network, UI, env, and timeout", async () => {
     assert.ok(!readwrite.some((entry) => isSamePath(entry, configPath, workspace.flavor)));
 
     const readonly = request.filesystem?.readonlyPaths ?? [];
-    for (let code = "A".charCodeAt(0); code <= "Z".charCodeAt(0); code += 1) {
-      assert.ok(readonly.includes(`${String.fromCharCode(code)}:\\`));
+    if (workspace.flavor === "windows") {
+      for (let code = "A".charCodeAt(0); code <= "Z".charCodeAt(0); code += 1) {
+        assert.ok(readonly.includes(`${String.fromCharCode(code)}:\\`));
+      }
+    } else {
+      assert.ok(readonly.includes("/"));
     }
     assert.ok(readonly.some((entry) => isSamePath(entry, configPath, workspace.flavor)));
   });
