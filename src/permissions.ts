@@ -405,19 +405,29 @@ export async function revokeWriteScopes(
     return { ok: true, outcomes: settledOutcomes(outcomes) };
   }
 
-  const targetPaths = targets.map((target) => target.path);
+  // Apply broader paths first so nested targets see the result of their
+  // ancestor's removal and each removed scope is attributed to the step that
+  // actually removed it. Length ordering is sufficient because an ancestor
+  // path is always shorter than its descendants after normalization.
+  const sortedTargets = [...targets].sort((a, b) => a.path.length - b.path.length);
   const finalScopeSet = policy.cloneScopeSet();
+  const resultsByIndex = new Map<
+    number,
+    ReturnType<typeof finalScopeSet.removeScope>
+  >();
   let changed = false;
-  for (const target of targetPaths) {
-    if (finalScopeSet.removeScope(target).status === "removed") changed = true;
+  for (const target of sortedTargets) {
+    const result = finalScopeSet.removeScope(target.path);
+    resultsByIndex.set(target.index, result);
+    if (result.status === "removed") changed = true;
   }
 
   if (changed) {
     const updated = await updateConfig(workspace, (current) => {
       const currentSet = createWriteScopeSet(workspace, current.whitelist);
       let currentChanged = false;
-      for (const target of targetPaths) {
-        if (currentSet.removeScope(target).status === "removed") {
+      for (const target of sortedTargets) {
+        if (currentSet.removeScope(target.path).status === "removed") {
           currentChanged = true;
         }
       }
@@ -428,25 +438,23 @@ export async function revokeWriteScopes(
   }
 
   for (const target of targets) {
-    const preResult = policy.cloneScopeSet().removeScope(target.path);
-    const preCoverage = policy.findCoverage(target.path);
-    const finalCoverage = finalScopeSet.findCoverage(target.path);
-    const { removedScopes, remainingDefaultRoots } = preResult;
+    const result = resultsByIndex.get(target.index)!;
+    const { removedScopes, remainingDefaultRoots } = result;
 
-    if (finalCoverage?.kind === "default") {
+    if (result.status === "covered_by_default") {
       outcomes[target.index] = {
         path: target.path,
         status: "permanently_writable",
-        coveredBy: finalCoverage.scope,
+        coveredBy: result.coverage!.scope,
       };
       continue;
     }
 
-    if (finalCoverage?.kind === "grant") {
+    if (result.status === "covered_by_ancestor") {
       outcomes[target.index] = {
         path: target.path,
         status: "covered_by_ancestor",
-        coveredBy: finalCoverage.scope,
+        coveredBy: result.coverage!.scope,
       };
       continue;
     }
@@ -461,11 +469,11 @@ export async function revokeWriteScopes(
       continue;
     }
 
-    if (removedScopes.length > 0 || preCoverage !== undefined) {
+    if (result.status === "removed") {
       outcomes[target.index] = {
         path: target.path,
         status: "revoked",
-        ...(removedScopes.length > 0 ? { removedScopes } : {}),
+        removedScopes,
       };
       continue;
     }

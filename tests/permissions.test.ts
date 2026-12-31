@@ -717,8 +717,16 @@ test("revoke batch outcomes are deterministic and order-independent", async () =
       assert.equal(result.ok, true);
       if (!result.ok) return;
       const byPath = new Map(result.outcomes.map((outcome) => [outcome.path, outcome]));
-      assert.equal(byPath.get(env.outside)?.status, "revoked");
-      assert.equal(byPath.get(child)?.status, "revoked");
+      assert.deepEqual(byPath.get(env.outside), {
+        path: env.outside,
+        status: "revoked",
+        removedScopes: [child],
+      });
+      assert.deepEqual(byPath.get(child), {
+        path: child,
+        status: "already_revoked",
+      });
+      assert.deepEqual(result.outcomes.map((outcome) => outcome.path), paths);
       assert.deepEqual(await configWhitelist(env), []);
     });
   }
