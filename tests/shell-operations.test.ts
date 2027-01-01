@@ -222,6 +222,13 @@ test(
         ["allow", "deny"],
       );
       assert.match(statuses.at(-1)?.[1] ?? "", /slirp4netns/);
+
+      await operations.exec("echo again", project, {
+        onData() {},
+        env: process.env,
+      });
+      assert.equal(requests.length, 3);
+      assert.equal((requests[2] as any).network.egress.default, "deny");
     });
   },
 );
@@ -253,6 +260,82 @@ test(
       });
       assert.equal(requests.length, 1);
       assert.ok(requests[0]!.command.startsWith("'/bin/sh' '-c' "));
+    });
+  },
+);
+
+test(
+  "bash operations cache a failed launch before throwing on abort",
+  { skip: process.platform !== "linux" },
+  async () => {
+    await withTempDir(async (project) => {
+      const controller = new AbortController();
+      const requests: Array<{ network?: any }> = [];
+      const operations = createMxcBashOperations({
+        hasLinuxNetwork: () => true,
+        spawn: async (request) => {
+          requests.push(request);
+          if (requests.length === 1) {
+            controller.abort();
+            throw new Error("launch failed");
+          }
+          return {
+            standardOutput: null,
+            standardError: null,
+            wait: async () => ({ exitCode: 0, timedOut: false }),
+            kill() {},
+            dispose() {},
+          };
+        },
+      });
+
+      await assert.rejects(
+        operations.exec("echo hi", project, {
+          onData() {},
+          env: process.env,
+          signal: controller.signal,
+        }),
+        /aborted/,
+      );
+      assert.equal(requests.length, 1);
+
+      await operations.exec("echo after", project, {
+        onData() {},
+        env: process.env,
+      });
+      assert.equal(requests.length, 2);
+      assert.equal(requests[1]!.network.egress.default, "deny");
+    });
+  },
+);
+
+test(
+  "bash operations use cached network launch failure without retrying network-on",
+  { skip: process.platform !== "linux" },
+  async () => {
+    await withTempDir(async (project) => {
+      const requests: Array<{ network?: unknown }> = [];
+      const operations = createMxcBashOperations({
+        hasLinuxNetwork: () => true,
+        networkCache: { support: "unsupported" },
+        spawn: async (request) => {
+          requests.push(request);
+          return {
+            standardOutput: null,
+            standardError: null,
+            wait: async () => ({ exitCode: 0, timedOut: false }),
+            kill() {},
+            dispose() {},
+          };
+        },
+      });
+
+      await operations.exec("echo hi", project, {
+        onData() {},
+        env: process.env,
+      });
+      assert.equal(requests.length, 1);
+      assert.equal((requests[0] as any).network.egress.default, "deny");
     });
   },
 );

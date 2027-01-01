@@ -58,11 +58,23 @@ export function isConfigPath(workspace: Workspace, target: string): boolean {
   return isSamePath(getConfigPath(workspace), target, workspace.flavor);
 }
 
-function symlinkConfigIssue(configPath: string): ConfigIssue {
-  return {
-    code: "symlink",
-    message: `Config path must not be a symbolic link: ${configPath}`,
-  };
+function configPathKindIssue(
+  stats: { isSymbolicLink(): boolean; isFile(): boolean },
+  configPath: string,
+): ConfigIssue | undefined {
+  if (stats.isSymbolicLink()) {
+    return {
+      code: "symlink",
+      message: `Config path must not be a symbolic link: ${configPath}`,
+    };
+  }
+  if (!stats.isFile()) {
+    return {
+      code: "invalid_path",
+      message: `Config path must be a regular file: ${configPath}`,
+    };
+  }
+  return undefined;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -152,9 +164,9 @@ function validateConfig(
 export async function loadConfig(workspace: Workspace): Promise<ConfigReadResult> {
   const configPath = getConfigPath(workspace);
   try {
-    const stats = await fs.lstat(configPath);
-    if (stats.isSymbolicLink()) {
-      return { ok: false, issues: [symlinkConfigIssue(configPath)], path: configPath };
+    const kindIssue = configPathKindIssue(await fs.lstat(configPath), configPath);
+    if (kindIssue !== undefined) {
+      return { ok: false, issues: [kindIssue], path: configPath };
     }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -220,9 +232,9 @@ async function writeConfigUnlocked(
   const nextConfig = validation.config;
 
   try {
-    const stats = await fs.lstat(configPath);
-    if (stats.isSymbolicLink()) {
-      return { ok: false, issues: [symlinkConfigIssue(configPath)], path: configPath };
+    const kindIssue = configPathKindIssue(await fs.lstat(configPath), configPath);
+    if (kindIssue !== undefined) {
+      return { ok: false, issues: [kindIssue], path: configPath };
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {

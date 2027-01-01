@@ -350,3 +350,22 @@ test("config symlinks are treated as invalid and never modified", async () => {
     );
   });
 });
+
+test("config path must be a regular file", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = workspaceFor(dir);
+    const configPath = getConfigPath(workspace);
+    fs.mkdirSync(configPath);
+
+    const loaded = await loadConfig(workspace);
+    assert.equal(loaded.ok, false);
+    if (loaded.ok) return;
+    assert.equal(loaded.issues[0]?.code, "invalid_path");
+    assert.match(loaded.issues[0]?.message ?? "", /regular file/i);
+
+    const saved = await saveConfig(workspace, emptyConfig());
+    assert.equal(saved.ok, false);
+    if (saved.ok) return;
+    assert.equal(saved.issues[0]?.code, "invalid_path");
+  });
+});

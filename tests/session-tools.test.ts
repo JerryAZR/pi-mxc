@@ -48,22 +48,15 @@ test("detectMxcSupport gates Windows by Node version and ProcessContainer", asyn
   assert.match(missingBackend.reason ?? "", /ProcessContainer/);
 });
 
-test("detectMxcSupport gates Linux by Bubblewrap and reports missing slirp4netns as a warning", async () => {
+test("detectMxcSupport gates Linux by Bubblewrap", async () => {
   const bubblewrapProbe = () => ({
     isSupported: true,
     availableMethods: ["bubblewrap"],
   });
   const supported = await detectMxcSupport("linux", "24.0.0", {
     getPlatformSupport: bubblewrapProbe,
-    hasLinuxNetwork: () => true,
   });
   assert.deepEqual(supported, { supported: true });
-
-  const noNetwork = await detectMxcSupport("linux", "24.0.0", {
-    getPlatformSupport: bubblewrapProbe,
-    hasLinuxNetwork: () => false,
-  });
-  assert.deepEqual(noNetwork, { supported: true, networkDisabled: true });
 
   const unavailable = await detectMxcSupport("linux", "24.0.0", {
     getPlatformSupport: () => ({
@@ -71,7 +64,6 @@ test("detectMxcSupport gates Linux by Bubblewrap and reports missing slirp4netns
       reason: "Neither LXC nor Bubblewrap is available on this system",
       availableMethods: [],
     }),
-    hasLinuxNetwork: () => true,
   });
   assert.equal(unavailable.supported, false);
   assert.match(unavailable.reason ?? "", /Neither LXC nor Bubblewrap/);
@@ -81,7 +73,6 @@ test("detectMxcSupport gates Linux by Bubblewrap and reports missing slirp4netns
       isSupported: true,
       availableMethods: ["lxc"],
     }),
-    hasLinuxNetwork: () => true,
   });
   assert.equal(missingBackend.supported, false);
   assert.match(missingBackend.reason ?? "", /Bubblewrap/);
@@ -237,6 +228,7 @@ test("session_start overrides bash with the MXC sandbox on supported Linux", asy
   registerSessionTools(fake.pi, {
     platform: "linux",
     detectSupport: async () => ({ supported: true }),
+    probeLinuxShell: async () => ({ supported: true, networkSupport: "supported" }),
     createBashOperations: () => {
       created += 1;
       return {
@@ -262,10 +254,8 @@ test("session_start reports Linux network degradation while keeping the shell sa
 
   registerSessionTools(fake.pi, {
     platform: "linux",
-    detectSupport: async () => ({
-      supported: true,
-      networkDisabled: true,
-    }),
+    detectSupport: async () => ({ supported: true }),
+    probeLinuxShell: async () => ({ supported: true, networkSupport: "unknown" }),
     createBashOperations: () => ({
       exec: async () => ({ exitCode: 0 }),
     }),
@@ -308,6 +298,7 @@ test("session_start forwards shell settings to the Linux bash tool", async () =>
   registerSessionTools(fake.pi, {
     platform: "linux",
     detectSupport: async () => ({ supported: true }),
+    probeLinuxShell: async () => ({ supported: true, networkSupport: "unknown" }),
     createBashOperations: () => ({
       exec: async (command) => {
         commands.push(command);
@@ -320,4 +311,45 @@ test("session_start forwards shell settings to the Linux bash tool", async () =>
   await fake.tools[0].execute("call-1", { command: "echo hi" }, undefined, undefined, undefined);
 
   assert.deepEqual(commands, ["export PI_MXC_PREFIX=1\necho hi"]);
+});
+
+test("session_start leaves tools unchanged when the Linux shell probe fails", async () => {
+  const fake = makeFakePi(["read", "bash", "edit", "write"]);
+  const { ctx, statuses } = makeFakeContext();
+
+  registerSessionTools(fake.pi, {
+    platform: "linux",
+    detectSupport: async () => ({ supported: true }),
+    probeLinuxShell: async () => ({
+      supported: false,
+      reason: "probe launch failed",
+      networkSupport: "unknown",
+    }),
+    createBashOperations: () => {
+      throw new Error("should not create operations");
+    },
+    status: createStatusController(),
+  });
+  await fake.emitSessionStart(ctx);
+
+  assert.equal(fake.tools.length, 0);
+  assert.deepEqual(fake.getActive(), ["read", "bash", "edit", "write"]);
+  assert.match(statuses.at(-1)?.[1] ?? "", /probe launch failed/);
+  assert.match(statuses.at(-1)?.[1] ?? "", /not sandboxed/);
+});
+
+test("session_start reports a cached network probe failure", async () => {
+  const fake = makeFakePi(["read", "bash", "edit", "write"]);
+  const { ctx, statuses } = makeFakeContext();
+
+  registerSessionTools(fake.pi, {
+    platform: "linux",
+    detectSupport: async () => ({ supported: true }),
+    probeLinuxShell: async () => ({ supported: true, networkSupport: "unsupported" }),
+    status: createStatusController(),
+  });
+  await fake.emitSessionStart(ctx);
+
+  assert.equal(fake.tools.length, 1);
+  assert.match(statuses.at(-1)?.[1] ?? "", /network access is disabled/);
 });

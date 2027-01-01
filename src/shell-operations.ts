@@ -24,7 +24,10 @@ import {
   preparePowerShellEnvironment,
 } from "./powershell-command.ts";
 import { setNetworkDegraded, type StatusWriter } from "./status.ts";
-import { hasSlirp4netns } from "./support.ts";
+import {
+  hasSlirp4netns,
+  type LinuxNetworkSupportCache,
+} from "./support.ts";
 import { errorMessage } from "./util.ts";
 import { resolveProjectWorkspace } from "./workspace.ts";
 
@@ -54,6 +57,7 @@ export interface MxcBashOperationsOptions {
   localOperations?: BashOperations;
   spawn?: MxcSpawnFunction;
   hasLinuxNetwork?: () => boolean;
+  networkCache?: LinuxNetworkSupportCache;
   shellPath?: string;
 }
 
@@ -64,6 +68,7 @@ interface MxcShellOperationsConfig {
   localOperations: BashOperations;
   spawn?: MxcSpawnFunction;
   hasLinuxNetwork?: () => boolean;
+  networkCache?: LinuxNetworkSupportCache;
   buildCommand: (command: string) => string;
   prepareEnvironment: (env: NodeJS.ProcessEnv | undefined) => Record<string, string>;
 }
@@ -78,6 +83,7 @@ function createMxcShellOperations(
   config: MxcShellOperationsConfig,
 ): BashOperations {
   const { status } = config;
+  const networkCache = config.networkCache ?? { support: "unknown" };
 
   return {
     async exec(command, cwd, { onData, signal, timeout, env }) {
@@ -86,9 +92,11 @@ function createMxcShellOperations(
       const timeoutMs = resolveTimeoutMs(timeout);
       const fullCommand = config.buildCommand(command);
       const commandEnvironment = config.prepareEnvironment(env);
-      const checkLinuxNetwork = config.hasLinuxNetwork ?? (() => hasSlirp4netns());
+      const hasLinuxNetwork =
+        config.hasLinuxNetwork ?? (() => hasSlirp4netns());
       const linuxNetworkDisabled =
-        config.platform === "linux" && !checkLinuxNetwork();
+        config.platform === "linux" &&
+        (!hasLinuxNetwork() || networkCache.support === "unsupported");
 
       try {
         await fsAccess(cwd, fsConstants.F_OK);
@@ -125,12 +133,16 @@ function createMxcShellOperations(
       let result;
       let launchError: MxcLaunchError | undefined;
       for (const networkDisabled of networkAttempts) {
+        if (signal?.aborted) throw new Error("aborted");
         try {
           result = await executeMxcRequest(buildRequest(networkDisabled), {
             onData,
             ...(signal !== undefined ? { signal } : {}),
             ...(config.spawn !== undefined ? { spawn: config.spawn } : {}),
             onSpawned: () => {
+              if (config.platform === "linux" && !networkDisabled) {
+                networkCache.support = "supported";
+              }
               status?.clearIssue("sandbox");
               if (status !== undefined) {
                 setNetworkDegraded(status, networkDisabled);
@@ -140,6 +152,10 @@ function createMxcShellOperations(
           break;
         } catch (error) {
           if (error instanceof MxcLaunchError) {
+            if (config.platform === "linux" && !networkDisabled) {
+              networkCache.support = "unsupported";
+            }
+            if (signal?.aborted) throw new Error("aborted");
             launchError = error;
             continue;
           }
@@ -206,7 +222,8 @@ export function createMxcBashOperations(
       options.localOperations ??
       createLocalBashOperations({ shellPath: options.shellPath }),
     spawn: options.spawn,
-    hasLinuxNetwork: options.hasLinuxNetwork ?? (() => hasSlirp4netns()),
+    hasLinuxNetwork: options.hasLinuxNetwork,
+    networkCache: options.networkCache,
     buildCommand: (command) =>
       buildBashCommand(command, getShellConfig(options.shellPath)),
     prepareEnvironment: prepareBashEnvironment,

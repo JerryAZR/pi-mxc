@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
   getShellConfig,
   type ShellConfig,
@@ -35,8 +35,13 @@ export function buildBashCommand(
 }
 
 function defaultFindUserSshConfig(homeDir: string): string | undefined {
+  if (!isAbsolute(homeDir)) return undefined;
   const configPath = join(homeDir, ".ssh", "config");
-  return existsSync(configPath) ? configPath : undefined;
+  try {
+    return statSync(configPath).isFile() ? configPath : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface PrepareBashEnvironmentOptions {
@@ -62,7 +67,8 @@ export function prepareBashEnvironment(
     env.GIT_SSH_COMMAND === undefined &&
     env.GIT_SSH === undefined
   ) {
-    const homeDir = options.homeDir ?? env.HOME ?? os.homedir();
+    const homeDir =
+      options.homeDir?.trim() || env.HOME?.trim() || os.homedir();
     const userConfig = (
       options.findUserSshConfig ?? defaultFindUserSshConfig
     )(homeDir);

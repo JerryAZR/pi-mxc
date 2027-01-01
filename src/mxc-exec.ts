@@ -63,12 +63,53 @@ export interface ExecuteMxcRequestOptions {
   onData: (data: Buffer) => void;
   signal?: AbortSignal;
   spawn?: MxcSpawnFunction;
+  spawnTimeoutMs?: number;
   onSpawned?: () => void;
 }
 
 export interface MxcRequestResult {
   exitCode: number;
   timedOut: boolean;
+}
+
+async function spawnWithTimeout(
+  spawn: () => Promise<MxcProcessLike>,
+  timeoutMs: number | undefined,
+): Promise<MxcProcessLike> {
+  const spawnPromise = spawn();
+  if (timeoutMs === undefined) return spawnPromise;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`MXC launch timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([spawnPromise, timeoutPromise]);
+  } catch (error) {
+    if (timedOut) {
+      void spawnPromise.then(
+        (lateProc) => {
+          try {
+            lateProc.kill();
+          } catch {
+            // Process already exited or was disposed.
+          }
+          try {
+            lateProc.dispose();
+          } catch {
+            // Process already exited or was disposed.
+          }
+        },
+        () => {},
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -82,7 +123,10 @@ export async function executeMxcRequest(
   let proc: MxcProcessLike;
   try {
     const spawn = options.spawn ?? (await loadSpawn());
-    proc = await spawn(request);
+    proc = await spawnWithTimeout(
+      () => spawn(request),
+      options.spawnTimeoutMs,
+    );
   } catch (error) {
     throw new MxcLaunchError(error);
   }

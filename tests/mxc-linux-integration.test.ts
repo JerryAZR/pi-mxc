@@ -6,7 +6,7 @@ import test from "node:test";
 import { serializeConfig } from "../src/config.ts";
 import { createMxcBashOperations } from "../src/shell-operations.ts";
 import type { StatusWriter } from "../src/status.ts";
-import { detectMxcSupport, hasSlirp4netns } from "../src/support.ts";
+import { detectMxcSupport } from "../src/support.ts";
 import {
   configPathFor,
   recordingStatus,
@@ -24,12 +24,16 @@ async function runBash(
     timeout?: number;
     signal?: AbortSignal;
     status?: StatusWriter;
+    hasLinuxNetwork?: () => boolean;
   } = {},
 ): Promise<{ exitCode: number | null; output: string }> {
   const chunks: Buffer[] = [];
-  const operations = createMxcBashOperations(
-    options.status !== undefined ? { status: options.status } : {},
-  );
+  const operations = createMxcBashOperations({
+    ...(options.status !== undefined ? { status: options.status } : {}),
+    ...(options.hasLinuxNetwork !== undefined
+      ? { hasLinuxNetwork: options.hasLinuxNetwork }
+      : {}),
+  });
   const result = await operations.exec(script, project, {
     onData: (data) => chunks.push(data),
     env: options.env ?? process.env,
@@ -255,15 +259,21 @@ test(
 );
 
 test(
-  "Linux shell reports network degradation only when slirp4netns is missing",
+  "Linux shell reports network degradation when network access is disabled",
   { skip: integrationSkip },
   async () => {
     await withTempDir(async (project) => {
       const status = recordingStatus();
-      const result = await runBash(project, "echo ok", { status: status.writer });
+      const result = await runBash(project, "echo ok", {
+        status: status.writer,
+        hasLinuxNetwork: () => false,
+      });
       assert.equal(result.exitCode, 0);
-      const warned = status.messages().some((message) => message.includes("slirp4netns"));
-      assert.equal(warned, !hasSlirp4netns());
+      assert.ok(
+        status
+          .messages()
+          .some((message) => message.includes("network access is disabled")),
+      );
     });
   },
 );

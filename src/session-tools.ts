@@ -6,17 +6,29 @@ import {
   type PowerShellOperations,
 } from "@earendil-works/pi-coding-agent";
 import {
+  probeLinuxShell,
+  type LinuxShellProbeResult,
+} from "./linux-probe.ts";
+import {
   createMxcBashOperations,
   createMxcPowerShellOperations,
 } from "./shell-operations.ts";
 import { setNetworkDegraded, type StatusController } from "./status.ts";
-import { detectMxcSupport, type MxcSupport } from "./support.ts";
+import {
+  detectMxcSupport,
+  type LinuxNetworkSupportCache,
+  type MxcSupport,
+} from "./support.ts";
 
 export interface SessionToolDependencies {
   platform?: NodeJS.Platform;
   detectSupport?: (platform: NodeJS.Platform) => Promise<MxcSupport>;
   createPowerShellOperations?: () => Promise<PowerShellOperations> | PowerShellOperations;
   createBashOperations?: () => Promise<BashOperations> | BashOperations;
+  probeLinuxShell?: (options: {
+    cwd: string;
+    shellPath?: string;
+  }) => Promise<LinuxShellProbeResult>;
   status: StatusController;
 }
 
@@ -48,6 +60,7 @@ export function registerSessionTools(
 
   let powerShellRegistered = false;
   let bashRegistered = false;
+  const linuxNetworkCache: LinuxNetworkSupportCache = { support: "unknown" };
 
   pi.on("session_start", async (_event, ctx) => {
     status.bind(ctx.ui);
@@ -87,9 +100,26 @@ export function registerSessionTools(
         const settings = pi.getSettings();
         const shellPath = settings.shellPath;
         const commandPrefix = settings.shellCommandPrefix;
+        const probe = await (dependencies.probeLinuxShell ?? probeLinuxShell)({
+          cwd: ctx.cwd,
+          ...(shellPath !== undefined ? { shellPath } : {}),
+        });
+        if (!probe.supported) {
+          const reason = probe.reason ?? "MXC shell probe failed";
+          status.setIssue(
+            "availability",
+            `MXC shell sandbox unavailable (${reason}); shell tools are not sandboxed`,
+          );
+          return;
+        }
+        linuxNetworkCache.support = probe.networkSupport;
         const operations = createBashOperations
           ? await createBashOperations()
-          : createMxcBashOperations({ status, shellPath });
+          : createMxcBashOperations({
+              status,
+              shellPath,
+              networkCache: linuxNetworkCache,
+            });
         const definition = createBashToolDefinition(ctx.cwd, {
           operations,
           shellPath,
@@ -101,7 +131,10 @@ export function registerSessionTools(
     }
 
     status.clearAll();
-    setNetworkDegraded(status, support.networkDisabled === true);
+    setNetworkDegraded(
+      status,
+      platform === "linux" && linuxNetworkCache.support !== "supported",
+    );
   });
 
   pi.on("session_shutdown", () => {

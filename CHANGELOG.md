@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - Linux shell sandboxing through MXC's Bubblewrap backend. `pi-mxc` now overrides the active `bash` tool with sandboxed operations and leaves the active tool list unchanged.
+- Linux startup smoke probe validates actual Bubblewrap launch before the shell tool is overridden, probing network-off alone without `slirp4netns` and both network-on/off in parallel when it is present; cached network launch failures avoid repeated failed attempts.
 - Linux network degradation handling: when `slirp4netns` is missing, commands still run sandboxed with network denied and the footer reports the degradation. The warning clears on the next successful launch once `slirp4netns` becomes available.
 - `ensureConfigExists` initializes an empty `.pi-mxc.toml` before launching the sandboxed shell so the config can be mounted read-only.
 - Linux integration coverage for shell policy, config protection, grant reloading, timeouts, abort signals, and symlink escapes.

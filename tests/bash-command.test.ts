@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isAbsolute } from "node:path";
 import {
   buildBashCommand,
   buildPosixCommandLine,
@@ -83,4 +84,21 @@ test("prepareBashEnvironment leaves Git SSH unset off Linux", () => {
     },
   );
   assert.equal(env.GIT_SSH_COMMAND, undefined);
+});
+
+test("prepareBashEnvironment ignores empty HOME and relative config paths", () => {
+  const homeSeen: string[] = [];
+  const env = prepareBashEnvironment(
+    { PATH: "/usr/bin", HOME: "   " },
+    {
+      platform: "linux",
+      findUserSshConfig: (homeDir) => {
+        homeSeen.push(homeDir);
+        return undefined;
+      },
+    },
+  );
+  assert.equal(env.GIT_SSH_COMMAND, "ssh -F '/dev/null'");
+  assert.equal(homeSeen.length, 1);
+  assert.ok(isAbsolute(homeSeen[0]!));
 });

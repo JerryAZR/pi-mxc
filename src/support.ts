@@ -5,7 +5,13 @@ import { errorMessage } from "./util.ts";
 export interface MxcSupport {
   supported: boolean;
   reason?: string;
-  networkDisabled?: boolean;
+}
+
+/** Cached Linux network-on capability for the session. */
+export type LinuxNetworkSupport = "unknown" | "supported" | "unsupported";
+
+export interface LinuxNetworkSupportCache {
+  support: LinuxNetworkSupport;
 }
 
 export interface PlatformSupportProbe {
@@ -18,7 +24,6 @@ export interface SupportDependencies {
   getPlatformSupport?: () =>
     | PlatformSupportProbe
     | Promise<PlatformSupportProbe>;
-  hasLinuxNetwork?: () => boolean;
 }
 
 const MXC_EXECUTABLE_FALLBACK_DIRS = [
@@ -118,13 +123,7 @@ async function detectWindowsSupport(
 async function detectLinuxSupport(
   dependencies: SupportDependencies,
 ): Promise<MxcSupport> {
-  const probed = await probeMxcMethod(dependencies, "bubblewrap", "Bubblewrap");
-  if (!probed.supported) return probed;
-  const hasNetwork = (dependencies.hasLinuxNetwork ?? hasSlirp4netns)();
-  return {
-    supported: true,
-    ...(hasNetwork ? {} : { networkDisabled: true }),
-  };
+  return probeMxcMethod(dependencies, "bubblewrap", "Bubblewrap");
 }
 
 /**
