@@ -1,6 +1,6 @@
 {
   "name": "pi-mxc",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "pi extension that sandboxes tool execution with MXC and manages writable directories",
   "type": "module",
   "main": "./index.ts",

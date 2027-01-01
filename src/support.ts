@@ -7,7 +7,7 @@ export interface MxcSupport {
   reason?: string;
 }
 
-/** Cached Linux network-on capability for the session. */
+/** Cached Linux network-on capability for the extension runtime. */
 export type LinuxNetworkSupport = "unknown" | "supported" | "unsupported";
 
 export interface LinuxNetworkSupportCache {

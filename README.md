@@ -22,8 +22,8 @@ A pi extension that sandboxes shell execution with Microsoft MXC and keeps file 
   - Node 24.21+ on the Node 24 line, or Node 26.8+.
 - **Linux shell sandboxing** requires MXC's Bubblewrap backend (`bwrap`). Installing Bubblewrap after a session starts requires a new session/reload before the sandboxed shell tool is registered. A startup smoke probe must successfully run a trivial command through the sandbox before the shell tool is overridden. Outbound network access additionally requires host `slirp4netns`:
   - Without `slirp4netns`, startup probes only the network-disabled path. If that fails, the sandbox is treated as unavailable and shell tools are left unchanged. If it succeeds, `slirp4netns` presence is rechecked on each command so a later install can enable network access.
-  - With `slirp4netns`, startup probes network-on and network-off in parallel. If network-on fails while network-off succeeds, the sandbox runs with network disabled and that network-launch failure is cached for the session. If both fail, the sandbox is treated as unavailable.
-  - If a network-enabled sandbox launch fails during a command, pi-mxc caches that failure for the session, retries with network disabled, and does not keep retrying network-on on subsequent commands.
+  - With `slirp4netns`, startup probes network-on and network-off in parallel. If network-on fails while network-off succeeds, the sandbox runs with network disabled and that network-launch failure is cached for the extension runtime. If both fail, the sandbox is treated as unavailable.
+  - If a network-enabled sandbox launch fails during a command, pi-mxc caches that failure for the extension runtime, retries with network disabled, and does not keep retrying network-on on subsequent commands.
 - Shell sandboxing is implemented on **Windows and Linux**; macOS is not implemented yet.
   - On supported Windows hosts, `pi-mxc` removes `bash` from the active tools and activates `powershell` (MSYS2/Git Bash cannot run inside MXC ProcessContainer).
   - Sandboxed Windows commands default `GIT_SSH_COMMAND` to native Windows OpenSSH when available and `GIT_SSH_COMMAND`/`GIT_SSH` are not already set, because Git's bundled MSYS ssh cannot run under MXC.
@@ -132,7 +132,7 @@ Session status appears in pi's footer under the `pi-mxc` key. When multiple issu
 3. Config errors (`config`)
 4. Network degradation such as missing `slirp4netns` on Linux (`network`)
 
-If MXC is unavailable, the local shell (`powershell` on Windows, `bash` on Linux) runs without the sandbox and the footer reports that it is unsandboxed. The user can decide whether to continue. On Linux, if `slirp4netns` is missing or the startup network-on probe failed, the footer reports that shell network access is disabled in the sandbox. A missing `slirp4netns` is rechecked per command and the warning clears on the next successful launch once the dependency is available; a cached network-on launch failure remains disabled for the session. Backend availability and Node-version support are session-scoped.
+If MXC is unavailable, the local shell (`powershell` on Windows, `bash` on Linux) runs without the sandbox and the footer reports that it is unsandboxed. The user can decide whether to continue. On Linux, if `slirp4netns` is missing or the startup network-on probe failed, the footer reports that shell network access is disabled in the sandbox. A missing `slirp4netns` is rechecked per command and the warning clears on the next successful launch once the dependency is available; a cached network-on launch failure remains disabled for the extension runtime. Backend availability and Node-version support are session-scoped.
 
 ## Development
 
